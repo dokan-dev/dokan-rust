@@ -21,7 +21,7 @@ The API changes in many places. The
 - `CreateFileRequest::to_win32`.
 - `RequestError`, and more values of `MountError`.
 - A `Debug` implementation for each public type, and a new export of the `widestring` crate.
-- A build for `aarch64-pc-windows-msvc`. The driver tests do not run there.
+- Support for `aarch64-pc-windows-msvc`.
 
 ### Changed
 

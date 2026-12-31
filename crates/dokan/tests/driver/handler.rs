@@ -512,12 +512,16 @@ impl FileSystemHandler for TestHandler {
         let path = file.path().to_string_lossy();
         match path.as_str() {
             "\\test_get_file_security" => {
-                self.tx
-                    .send(HandlerSignal::GetFileSecurity(
-                        parts.bits(),
-                        len_u32(buffer.len()),
-                    ))
-                    .unwrap();
+                // Windows Server also asks for the resource attributes of a
+                // file that it opens. The test asks only for the owner.
+                if parts != SecurityInformation::ATTRIBUTE {
+                    self.tx
+                        .send(HandlerSignal::GetFileSecurity(
+                            parts.bits(),
+                            len_u32(buffer.len()),
+                        ))
+                        .unwrap();
+                }
                 let desc = owner_descriptor();
                 let result = Ok(desc.len());
                 if desc.len() <= buffer.len() {

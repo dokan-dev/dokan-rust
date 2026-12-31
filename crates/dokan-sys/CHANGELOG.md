@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- A build for `aarch64-pc-windows-msvc`.
+- Support for `aarch64-pc-windows-msvc`.
 - Documentation for each constant of the `win32` module.
 
 ### Changed

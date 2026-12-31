@@ -16,10 +16,10 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # The setup program to test with. Its last number is not in Cargo.toml.
+  DOKANY_RELEASE: v2.3.1.1000
 
-# The runners have no Dokany driver, so the driver tests print a message and
-# pass. AppVeyor installs the driver and runs them. It also covers x86 GNU and
-# the import library of an installed Dokany.
+# The test jobs install the Dokany driver. AppVeyor also covers x86 GNU.
 jobs:
   lint:
     name: format, Clippy and policy
@@ -38,8 +38,9 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
   test:
-    name: test (${{ matrix.target }})
-    runs-on: windows-latest
+    name: test (${{ matrix.target }}, ${{ matrix.library }} library)
+    runs-on: ${{ matrix.target == 'aarch64-pc-windows-msvc' && 'windows-11-arm' || 'windows-latest' }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -47,41 +48,59 @@ jobs:
           - x86_64-pc-windows-msvc
           - i686-pc-windows-msvc
           - x86_64-pc-windows-gnu
+          - aarch64-pc-windows-msvc
+        # `installed` links the import library of the setup program, and
+        # `bundled` builds the library from the sources in dokan-sys.
+        library: [bundled, installed]
     env:
       CARGO_BUILD_TARGET: ${{ matrix.target }}
+      # Without this, the driver tests pass on a system without the driver.
+      DOKAN_REQUIRE_DRIVER: "1"
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: true
+      - name: Install Dokany
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $Setup = "$Env:RUNNER_TEMP\DokanSetup.exe"
+          $Log = "$Env:RUNNER_TEMP\dokan-setup.log"
+          Invoke-WebRequest "https://github.com/dokan-dev/dokany/releases/download/$Env:DOKANY_RELEASE/DokanSetup.exe" -OutFile $Setup
+          $Process = Start-Process $Setup -ArgumentList '/quiet', '/norestart', '/log', $Log -Wait -PassThru
+          # 3010 asks for a restart.
+          if ($Process.ExitCode -notin 0, 3010) {
+            Get-Content $Log -Tail 60
+            throw "the setup program failed with code $($Process.ExitCode)"
+          }
+      - name: Use the installed library
+        if: matrix.library == 'installed'
+        shell: pwsh
+        run: |
+          $Variables = [Environment]::GetEnvironmentVariables('Machine').GetEnumerator() |
+            Where-Object Name -like 'DokanLibrary2_LibraryPath_*'
+          if (-not $Variables) { throw 'the setup program set no library path' }
+          $Variables | ForEach-Object { "$($_.Name)=$($_.Value)" >> $Env:GITHUB_ENV }
+      # Windows would find the installed DLL first. Cargo does not put the
+      # directory of the built DLL in the path of the documentation tests.
+      - name: Use the bundled library
+        if: matrix.library == 'bundled'
+        shell: pwsh
+        run: |
+          Remove-Item C:\Windows\System32\dokan2.dll
+          Remove-Item C:\Windows\SysWOW64\dokan2.dll -ErrorAction SilentlyContinue
+          "DOKAN_DLL_OUTPUT_PATH=$Env:RUNNER_TEMP\dokany" >> $Env:GITHUB_ENV
+          "$Env:RUNNER_TEMP\dokany" >> $Env:GITHUB_PATH
       - run: rustup toolchain install
       - run: rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.target }}-${{ matrix.library }}
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
-      # Cargo does not put the directory of the built DLL in the path of the
-      # documentation tests.
-      - name: Put the Dokany DLL in the path
-        shell: bash
-        run: |
-          echo "DOKAN_DLL_OUTPUT_PATH=$RUNNER_TEMP\\dokany" >> "$GITHUB_ENV"
-          echo "$RUNNER_TEMP\\dokany" >> "$GITHUB_PATH"
-      - run: cargo nextest run --workspace --all-features --locked --no-fail-fast
+      - run: cargo nextest run --workspace --all-features --locked --no-fail-fast --run-ignored all
       - run: cargo test --workspace --all-features --locked --doc
-
-  arm64:
-    name: build (aarch64-pc-windows-msvc)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: true
-      - run: rustup toolchain install
-      - run: rustup target add aarch64-pc-windows-msvc
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build -p dokan-sys -p dokan --all-targets --all-features --locked --target aarch64-pc-windows-msvc
 
   msrv:
     name: minimum Rust version

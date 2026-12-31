@@ -11,7 +11,7 @@ also needs a new version number.
 3. Compare `dokan.h`, `fileinfo.h` and `public.h` with the last version. Look for new flags, error
    codes and callbacks.
 4. Update `DOKAN_VERSION` in `crates/dokan-sys/src/lib.rs`, the metadata in `Cargo.toml`, and the
-   version in `appveyor.yml` and `README.md`. The build script and a test compare the first two.
+   version in `appveyor.yml`, `.github/workflows/ci.yml` and `README.md`. The build script and a test compare the first two.
 
 ## Check
 
@@ -25,8 +25,7 @@ Use Windows with the Dokany driver of the new version.
 4. Run the test of the timeout, which is slow: `cargo test -p dokan --test driver -- --ignored`.
 5. Run the fuzz tests for ten minutes each: set `BOLERO_RANDOM_TEST_TIME_MS` to `600000`, and run
    `cargo test -p dokan-fuzz --release --test properties -- --test-threads=1`.
-6. Wait for GitHub Actions and AppVeyor. AppVeyor also tests GNU for x86, and the import library of
-   an installed Dokany.
+6. Wait for GitHub Actions and AppVeyor. AppVeyor also tests GNU for x86.
 
 ## Publish
 

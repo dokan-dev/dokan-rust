@@ -7,7 +7,8 @@ use std::{
 
 use dokan::WritePosition;
 use dokan_sys::win32::{
-    FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, FILE_WRITE_THROUGH,
+    FILE_DISALLOW_EXCLUSIVE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT,
+    FILE_WRITE_THROUGH,
 };
 use windows_sys::Win32::{
     Foundation::ERROR_INTERNAL_ERROR,
@@ -32,15 +33,21 @@ fn a_panic_in_the_handler_becomes_an_error() {
 fn can_create_file() {
     with_test_drive(|context| {
         drop(open_file("Z:\\test_create_file"));
-        assert_eq!(
-            context.signal(),
+        let options = FILE_WRITE_THROUGH | FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE;
+        let expected = |options| {
             HandlerSignal::CreateFile(
                 FILE_ALL_ACCESS,
                 FILE_ATTRIBUTE_NORMAL,
                 FILE_SHARE_READ,
                 FILE_OPEN,
-                FILE_WRITE_THROUGH | FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE,
+                options,
             )
+        };
+        let signal = context.signal();
+        // `CreateFileW` of newer Windows versions adds the last option.
+        assert!(
+            signal == expected(options) || signal == expected(options | FILE_DISALLOW_EXCLUSIVE),
+            "{signal:?}"
         );
     });
 }

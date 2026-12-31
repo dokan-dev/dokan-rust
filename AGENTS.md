@@ -18,13 +18,15 @@ These rules apply to each person and each agent that changes this repository.
 
 `mise run lint` runs the format check, Clippy and the workspace policy. The hooks of `prek.toml` run
 the same commands before a push. `mise run ci` runs each check. Run it before a merge, on a system
-with the Dokany driver if possible. Without the driver, the driver tests print a message and pass.
+with the Dokany driver if possible. Without the driver, the driver tests print a message and pass,
+unless `DOKAN_REQUIRE_DRIVER=1` is set. CI sets it.
 
 ## Compatibility
 
 - The oldest supported Rust version is `rust-version` in `Cargo.toml`. CI checks it. Raise it only
   for a clear benefit, and state that in the changelog.
-- The crates support MSVC and GNU for x86 and x64, and a build for ARM64 with MSVC.
+- The crates support MSVC and GNU for x86 and x64, and MSVC for ARM64. CI runs the driver tests on
+  each of them.
 - docs.rs builds on Linux without a C toolchain for Windows. The build script does nothing there.
 - The lints of the workspace are warnings. Only the checks pass `-D warnings`, so that a new lint
   does not break the build of a dependent.

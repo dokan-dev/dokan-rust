@@ -34,7 +34,7 @@ To update from version 0.3 or 0.4, read [MIGRATION.md](MIGRATION.md).
 |---|---|
 | `x86_64-pc-windows-msvc`, `i686-pc-windows-msvc` | tested |
 | `x86_64-pc-windows-gnu`, `i686-pc-windows-gnu` | tested |
-| `aarch64-pc-windows-msvc` | only built |
+| `aarch64-pc-windows-msvc` | tested |
 
 ## The native library
 
@@ -61,7 +61,8 @@ mise run ci      # each check
 
 [AGENTS.md](AGENTS.md) holds the rules for a change, and [RELEASING.md](RELEASING.md) the steps of
 a release. The driver tests mount the drives `Y:` and `Z:`. Without a driver, they print a message
-and pass.
+and pass. Set
+`DOKAN_REQUIRE_DRIVER=1` to make them fail instead.
 
 ## License
 
