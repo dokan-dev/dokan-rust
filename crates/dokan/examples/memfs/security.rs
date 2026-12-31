@@ -1,327 +1,297 @@
-use std::{mem, ptr};
+//! Security descriptors, and the Windows functions that work on them.
 
-use dokan::{
-    OperationResult, map_win32_error_to_ntstatus, status::STATUS_INVALID_PARAMETER, win32_ensure,
-};
-use winapi::{
-    shared::{minwindef, ntdef, winerror},
-    um::{errhandlingapi::GetLastError, heapapi, securitybaseapi, winnt},
+use std::{
+    ffi::c_void,
+    io, mem,
+    os::windows::io::{AsRawHandle, BorrowedHandle},
+    ptr,
 };
 
-#[derive(Debug)]
-struct AlignedBuffer {
-    words: Box<[usize]>,
-    len: usize,
+use dokan::{OperationResult, SecurityDescriptorRef, status::STATUS_INVALID_PARAMETER};
+use windows_sys::{
+    Win32::{
+        Foundation::{ERROR_INSUFFICIENT_BUFFER, FALSE, TRUE},
+        Security::{
+            ACCESS_ALLOWED_ACE, ACL, ACL_REVISION, AddAccessAllowedAceEx, CONTAINER_INHERIT_ACE,
+            CreatePrivateObjectSecurity, CreateWellKnownSid, DestroyPrivateObjectSecurity,
+            GENERIC_MAPPING, GetPrivateObjectSecurity, GetSecurityDescriptorLength, InitializeAcl,
+            InitializeSecurityDescriptor, IsValidSecurityDescriptor, MakeSelfRelativeSD,
+            OBJECT_INHERIT_ACE, PSECURITY_DESCRIPTOR, PSID, SECURITY_DESCRIPTOR,
+            SECURITY_MAX_SID_SIZE, SEF_AVOID_OWNER_CHECK, SEF_AVOID_PRIVILEGE_CHECK,
+            SetPrivateObjectSecurityEx, SetSecurityDescriptorDacl, SetSecurityDescriptorGroup,
+            SetSecurityDescriptorOwner, WELL_KNOWN_SID_TYPE, WinAuthenticatedUserSid,
+            WinBuiltinAdministratorsSid, WinBuiltinUsersSid, WinLocalSystemSid,
+        },
+        Storage::FileSystem::{
+            DELETE, FILE_ALL_ACCESS, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+        },
+        System::{
+            Memory::{GetProcessHeap, HeapAlloc, HeapFree},
+            SystemServices::SECURITY_DESCRIPTOR_REVISION,
+        },
+    },
+    core::BOOL,
+};
+
+static FILE_GENERIC_MAPPING: GENERIC_MAPPING = GENERIC_MAPPING {
+    GenericRead: FILE_GENERIC_READ,
+    GenericWrite: FILE_GENERIC_WRITE,
+    GenericExecute: FILE_GENERIC_EXECUTE,
+    GenericAll: FILE_ALL_ACCESS,
+};
+
+/// Turn the `BOOL` result of a Windows function into a `Result`.
+fn check(result: BOOL) -> io::Result<()> {
+    if result == FALSE {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }
+
+/// Memory with the alignment that SIDs and ACLs need.
+struct AlignedBuffer(Vec<u64>);
 
 impl AlignedBuffer {
     fn zeroed(len: usize) -> Self {
-        let word_count = len.div_ceil(mem::size_of::<usize>());
-        Self {
-            words: vec![0; word_count].into_boxed_slice(),
-            len,
-        }
+        Self(vec![0; len.div_ceil(mem::size_of::<u64>())])
     }
 
     fn len(&self) -> usize {
-        self.len
+        self.0.len() * mem::size_of::<u64>()
     }
 
-    fn as_mut_sid(&mut self) -> winnt::PSID {
-        self.words.as_mut_ptr().cast()
+    fn as_mut_ptr<T>(&mut self) -> *mut T {
+        self.0.as_mut_ptr().cast()
     }
 
-    fn as_mut_acl(&mut self) -> winnt::PACL {
-        self.words.as_mut_ptr().cast()
+    /// Return the pointer for a function that only reads the SID.
+    fn as_sid(&self) -> PSID {
+        self.0.as_ptr().cast_mut().cast()
     }
 }
 
+#[expect(unsafe_code, reason = "Windows creates the SID in a buffer")]
+fn well_known_sid(kind: WELL_KNOWN_SID_TYPE) -> io::Result<AlignedBuffer> {
+    let mut len = SECURITY_MAX_SID_SIZE;
+    let mut sid = AlignedBuffer::zeroed(len as usize);
+    // SAFETY: The buffer is aligned and has the length that `len` states.
+    check(unsafe { CreateWellKnownSid(kind, ptr::null_mut(), sid.as_mut_ptr(), &raw mut len) })?;
+    Ok(sid)
+}
+
+#[expect(unsafe_code, reason = "Windows builds the ACL in a buffer")]
+fn default_dacl() -> io::Result<AlignedBuffer> {
+    let flags = CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE;
+    let read = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+    let entries = [
+        (WinBuiltinAdministratorsSid, FILE_ALL_ACCESS),
+        (WinLocalSystemSid, FILE_ALL_ACCESS),
+        (WinAuthenticatedUserSid, read | FILE_GENERIC_WRITE | DELETE),
+        (WinBuiltinUsersSid, read),
+    ];
+    // The size counts the largest SID for each entry.
+    let entry_len = mem::size_of::<ACCESS_ALLOWED_ACE>() + SECURITY_MAX_SID_SIZE as usize;
+    let mut acl = AlignedBuffer::zeroed(mem::size_of::<ACL>() + entries.len() * entry_len);
+    let acl_len = u32::try_from(acl.len()).expect("the ACL is small");
+    // SAFETY: The buffer is aligned and has `acl_len` bytes.
+    check(unsafe { InitializeAcl(acl.as_mut_ptr(), acl_len, ACL_REVISION) })?;
+    for (sid, access) in entries {
+        let sid = well_known_sid(sid)?;
+        // SAFETY: The ACL is initialized and states its size. The function
+        // copies the valid SID.
+        check(unsafe {
+            AddAccessAllowedAceEx(acl.as_mut_ptr(), ACL_REVISION, flags, access, sid.as_sid())
+        })?;
+    }
+    Ok(acl)
+}
+
+/// A self-relative security descriptor on the heap of the process.
+///
+/// `SetPrivateObjectSecurityEx` can replace the memory of the descriptor, so
+/// the memory must come from this heap.
 #[derive(Debug)]
-struct PrivateObjectSecurity {
-    value: winnt::PSECURITY_DESCRIPTOR,
-}
+pub(crate) struct SecurityDescriptor(PSECURITY_DESCRIPTOR);
 
-impl PrivateObjectSecurity {
-    unsafe fn from_raw(ptr: winnt::PSECURITY_DESCRIPTOR) -> Self {
-        Self { value: ptr }
-    }
-}
-
-impl Drop for PrivateObjectSecurity {
-    fn drop(&mut self) {
-        unsafe {
-            securitybaseapi::DestroyPrivateObjectSecurity(&raw mut self.value);
-        }
-    }
-}
-
-#[derive(Debug)]
-pub struct SecurityDescriptor {
-    desc_ptr: winnt::PSECURITY_DESCRIPTOR,
-}
-
-unsafe impl Sync for SecurityDescriptor {}
-
+// SAFETY: The value owns the memory, and no function of Windows binds it to a
+// thread.
+#[expect(unsafe_code, reason = "the raw pointer owns heap memory")]
 unsafe impl Send for SecurityDescriptor {}
 
-fn get_well_known_sid(sid_type: winnt::WELL_KNOWN_SID_TYPE) -> OperationResult<AlignedBuffer> {
-    unsafe {
-        let mut sid =
-            AlignedBuffer::zeroed(mem::size_of::<winnt::SID>() + mem::size_of::<u32>() * 7);
-        let mut len = u32::try_from(sid.len()).expect("a Windows SID is smaller than u32::MAX");
-        win32_ensure(
-            securitybaseapi::CreateWellKnownSid(
-                sid_type,
-                ptr::null_mut(),
-                sid.as_mut_sid(),
-                &raw mut len,
-            ) == minwindef::TRUE,
-        )?;
-        Ok(sid)
-    }
-}
-
-fn create_default_dacl() -> OperationResult<AlignedBuffer> {
-    unsafe {
-        let admins_sid = get_well_known_sid(winnt::WinBuiltinAdministratorsSid)?;
-        let system_sid = get_well_known_sid(winnt::WinLocalSystemSid)?;
-        let auth_sid = get_well_known_sid(winnt::WinAuthenticatedUserSid)?;
-        let users_sid = get_well_known_sid(winnt::WinBuiltinUsersSid)?;
-
-        let acl_len = mem::size_of::<winnt::ACL>()
-            + (mem::size_of::<winnt::ACCESS_ALLOWED_ACE>() - mem::size_of::<u32>()) * 4
-            + admins_sid.len()
-            + system_sid.len()
-            + auth_sid.len()
-            + users_sid.len();
-        let mut acl = AlignedBuffer::zeroed(acl_len);
-        win32_ensure(
-            securitybaseapi::InitializeAcl(
-                acl.as_mut_acl(),
-                u32::try_from(acl_len).expect("the default ACL is smaller than u32::MAX"),
-                u32::from(winnt::ACL_REVISION),
-            ) == minwindef::TRUE,
-        )?;
-
-        let flags = u32::from(winnt::CONTAINER_INHERIT_ACE | winnt::OBJECT_INHERIT_ACE);
-        win32_ensure(
-            securitybaseapi::AddAccessAllowedAceEx(
-                acl.as_mut_acl(),
-                u32::from(winnt::ACL_REVISION),
-                flags,
-                winnt::FILE_ALL_ACCESS,
-                admins_sid.words.as_ptr().cast_mut().cast(),
-            ) == minwindef::TRUE,
-        )?;
-
-        win32_ensure(
-            securitybaseapi::AddAccessAllowedAceEx(
-                acl.as_mut_acl(),
-                u32::from(winnt::ACL_REVISION),
-                flags,
-                winnt::FILE_ALL_ACCESS,
-                system_sid.words.as_ptr().cast_mut().cast(),
-            ) == minwindef::TRUE,
-        )?;
-
-        win32_ensure(
-            securitybaseapi::AddAccessAllowedAceEx(
-                acl.as_mut_acl(),
-                u32::from(winnt::ACL_REVISION),
-                flags,
-                winnt::FILE_GENERIC_READ
-                    | winnt::FILE_GENERIC_WRITE
-                    | winnt::FILE_GENERIC_EXECUTE
-                    | winnt::DELETE,
-                auth_sid.words.as_ptr().cast_mut().cast(),
-            ) == minwindef::TRUE,
-        )?;
-
-        win32_ensure(
-            securitybaseapi::AddAccessAllowedAceEx(
-                acl.as_mut_acl(),
-                u32::from(winnt::ACL_REVISION),
-                flags,
-                winnt::FILE_GENERIC_READ | winnt::FILE_GENERIC_EXECUTE,
-                users_sid.words.as_ptr().cast_mut().cast(),
-            ) == minwindef::TRUE,
-        )?;
-
-        Ok(acl)
-    }
-}
-
-const FILE_GENERIC_MAPPING: winnt::GENERIC_MAPPING = winnt::GENERIC_MAPPING {
-    GenericRead: winnt::FILE_GENERIC_READ,
-    GenericWrite: winnt::FILE_GENERIC_WRITE,
-    GenericExecute: winnt::FILE_GENERIC_EXECUTE,
-    GenericAll: winnt::FILE_ALL_ACCESS,
-};
+// SAFETY: A change needs `&mut self`.
+#[expect(unsafe_code, reason = "the raw pointer owns heap memory")]
+unsafe impl Sync for SecurityDescriptor {}
 
 impl SecurityDescriptor {
-    pub fn new_inherited(
-        parent_desc: &SecurityDescriptor,
-        creator_desc: winnt::PSECURITY_DESCRIPTOR,
-        token: ntdef::HANDLE,
+    #[expect(unsafe_code, reason = "HeapAlloc is a Windows function")]
+    fn allocate(len: usize) -> io::Result<Self> {
+        // SAFETY: The functions have no precondition.
+        let memory = unsafe { HeapAlloc(GetProcessHeap(), 0, len) };
+        if memory.is_null() {
+            return Err(io::ErrorKind::OutOfMemory.into());
+        }
+        Ok(Self(memory))
+    }
+
+    /// Create the descriptor of a new file from that of its directory.
+    #[expect(unsafe_code, reason = "Windows computes the inherited entries")]
+    pub(crate) fn new_inherited(
+        parent: &Self,
+        creator: Option<SecurityDescriptorRef<'_>>,
+        token: BorrowedHandle<'_>,
         is_dir: bool,
     ) -> OperationResult<Self> {
+        let creator = creator.map_or(ptr::null(), SecurityDescriptorRef::as_ptr);
+        // SAFETY: Windows passes the descriptor of the caller, and the
+        // reference keeps it alive.
+        if !creator.is_null() && unsafe { IsValidSecurityDescriptor(creator.cast_mut()) } == FALSE {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+
+        let mut created = ptr::null_mut();
+        // SAFETY: Both descriptors are valid, and the token is open. The
+        // function only reads them and the mapping.
+        check(unsafe {
+            CreatePrivateObjectSecurity(
+                parent.0,
+                creator.cast_mut(),
+                &raw mut created,
+                is_dir.into(),
+                token.as_raw_handle(),
+                &raw const FILE_GENERIC_MAPPING,
+            )
+        })
+        .map_err(|error| to_status(&error))?;
+
+        // SAFETY: The function above made a self-relative descriptor.
+        let len = unsafe { GetSecurityDescriptorLength(created) } as usize;
+        let copy = Self::allocate(len);
+        if let Ok(copy) = &copy {
+            // SAFETY: Both blocks have `len` bytes and do not overlap.
+            unsafe { ptr::copy_nonoverlapping(created.cast::<u8>(), copy.0.cast::<u8>(), len) };
+        }
+        // SAFETY: `created` comes from `CreatePrivateObjectSecurity`, and
+        // nothing uses it after this call.
+        unsafe { DestroyPrivateObjectSecurity(&raw const created) };
+        copy.map_err(|error| to_status(&error))
+    }
+
+    /// Create the descriptor of the root directory.
+    #[expect(unsafe_code, reason = "Windows builds the descriptor in a buffer")]
+    pub(crate) fn new_default() -> io::Result<Self> {
+        let system = well_known_sid(WinLocalSystemSid)?;
+        let mut dacl = default_dacl()?;
+        let mut absolute = SECURITY_DESCRIPTOR::default();
+        let descriptor: PSECURITY_DESCRIPTOR = (&raw mut absolute).cast();
+        // SAFETY: `descriptor` names `absolute`, which the first call
+        // initializes. The SID and the ACL outlive it.
         unsafe {
-            if !creator_desc.is_null()
-                && securitybaseapi::IsValidSecurityDescriptor(creator_desc) == minwindef::FALSE
-            {
-                return Err(STATUS_INVALID_PARAMETER);
+            check(InitializeSecurityDescriptor(
+                descriptor,
+                SECURITY_DESCRIPTOR_REVISION,
+            ))?;
+            check(SetSecurityDescriptorOwner(
+                descriptor,
+                system.as_sid(),
+                FALSE,
+            ))?;
+            check(SetSecurityDescriptorGroup(
+                descriptor,
+                system.as_sid(),
+                FALSE,
+            ))?;
+            check(SetSecurityDescriptorDacl(
+                descriptor,
+                TRUE,
+                dacl.as_mut_ptr(),
+                FALSE,
+            ))?;
+        }
+
+        let mut len = 0;
+        // SAFETY: The descriptor is valid. A length of zero asks for the size.
+        let sized = check(unsafe { MakeSelfRelativeSD(descriptor, ptr::null_mut(), &raw mut len) });
+        if let Err(error) = sized {
+            if !is_too_small(&error) {
+                return Err(error);
             }
+        }
+        let relative = Self::allocate(len as usize)?;
+        // SAFETY: The block has the length that the first call gave.
+        check(unsafe { MakeSelfRelativeSD(descriptor, relative.0, &raw mut len) })?;
+        Ok(relative)
+    }
 
-            let mut priv_desc = ptr::null_mut();
-            win32_ensure(
-                securitybaseapi::CreatePrivateObjectSecurity(
-                    parent_desc.desc_ptr,
-                    creator_desc,
-                    &raw mut priv_desc,
-                    minwindef::BOOL::from(is_dir),
-                    token,
-                    std::ptr::from_ref(&FILE_GENERIC_MAPPING).cast_mut(),
-                ) == minwindef::TRUE,
-            )?;
-
-            let priv_desc = PrivateObjectSecurity::from_raw(priv_desc);
-
-            let heap = heapapi::GetProcessHeap();
-            win32_ensure(!heap.is_null())?;
-
-            let len = securitybaseapi::GetSecurityDescriptorLength(priv_desc.value) as usize;
-            let buf = heapapi::HeapAlloc(heap, 0, len);
-            win32_ensure(!buf.is_null())?;
-
-            ptr::copy_nonoverlapping(priv_desc.value as *const u8, buf.cast(), len);
-            Ok(Self { desc_ptr: buf })
+    /// Copy the requested parts to `buffer`, and return their length.
+    ///
+    /// If `buffer` is too small, the function only returns the length.
+    #[expect(unsafe_code, reason = "Windows copies the parts of a descriptor")]
+    pub(crate) fn get(&self, parts: u32, buffer: &mut [u8]) -> OperationResult<usize> {
+        let buffer_len = u32::try_from(buffer.len()).map_err(|_| STATUS_INVALID_PARAMETER)?;
+        let mut len = 0;
+        // SAFETY: The descriptor is valid, and `buffer` has the stated length.
+        let copied = check(unsafe {
+            GetPrivateObjectSecurity(
+                self.0,
+                parts,
+                buffer.as_mut_ptr().cast::<c_void>(),
+                buffer_len,
+                &raw mut len,
+            )
+        });
+        match copied {
+            Err(error) if !is_too_small(&error) => Err(to_status(&error)),
+            _ => Ok(len as usize),
         }
     }
 
-    pub fn new_default() -> OperationResult<Self> {
-        let mut owner_sid = get_well_known_sid(winnt::WinLocalSystemSid)?;
-        let mut group_sid = get_well_known_sid(winnt::WinLocalSystemSid)?;
-        let mut dacl = create_default_dacl()?;
-
-        unsafe {
-            let mut abs_desc = mem::zeroed::<winnt::SECURITY_DESCRIPTOR>();
-            let abs_desc_ptr = &raw mut abs_desc as winnt::PSECURITY_DESCRIPTOR;
-
-            win32_ensure(
-                securitybaseapi::InitializeSecurityDescriptor(
-                    abs_desc_ptr,
-                    winnt::SECURITY_DESCRIPTOR_REVISION,
-                ) == minwindef::TRUE,
-            )?;
-
-            win32_ensure(
-                securitybaseapi::SetSecurityDescriptorOwner(
-                    abs_desc_ptr,
-                    owner_sid.as_mut_sid(),
-                    minwindef::FALSE,
-                ) == minwindef::TRUE,
-            )?;
-
-            win32_ensure(
-                securitybaseapi::SetSecurityDescriptorGroup(
-                    abs_desc_ptr,
-                    group_sid.as_mut_sid(),
-                    minwindef::FALSE,
-                ) == minwindef::TRUE,
-            )?;
-
-            win32_ensure(
-                securitybaseapi::SetSecurityDescriptorDacl(
-                    abs_desc_ptr,
-                    minwindef::TRUE,
-                    dacl.as_mut_acl(),
-                    minwindef::FALSE,
-                ) == minwindef::TRUE,
-            )?;
-
-            let mut len = 0;
-            let ret =
-                securitybaseapi::MakeSelfRelativeSD(abs_desc_ptr, ptr::null_mut(), &raw mut len);
-            let err = GetLastError();
-            if ret != minwindef::FALSE || err != winerror::ERROR_INSUFFICIENT_BUFFER {
-                return Err(map_win32_error_to_ntstatus(err));
-            }
-
-            let heap = heapapi::GetProcessHeap();
-            win32_ensure(!heap.is_null())?;
-
-            let buf = heapapi::HeapAlloc(heap, 0, len as usize);
-            win32_ensure(!buf.is_null())?;
-
-            if securitybaseapi::MakeSelfRelativeSD(abs_desc_ptr, buf, &raw mut len)
-                != minwindef::TRUE
-            {
-                let error = GetLastError();
-                heapapi::HeapFree(heap, 0, buf);
-                return Err(map_win32_error_to_ntstatus(error));
-            }
-
-            Ok(Self { desc_ptr: buf })
+    /// Replace the stated parts with those of `descriptor`.
+    #[expect(unsafe_code, reason = "Windows merges the two descriptors")]
+    pub(crate) fn set(&mut self, parts: u32, descriptor: &[u8]) -> OperationResult<()> {
+        let descriptor: PSECURITY_DESCRIPTOR = descriptor.as_ptr().cast_mut().cast();
+        // SAFETY: The I/O manager of Windows checks that the descriptor is
+        // self-relative and inside its buffer.
+        if unsafe { IsValidSecurityDescriptor(descriptor) } == FALSE {
+            return Err(STATUS_INVALID_PARAMETER);
         }
-    }
-
-    pub fn get_security_info(
-        &self,
-        sec_info: winnt::SECURITY_INFORMATION,
-        sec_desc: winnt::PSECURITY_DESCRIPTOR,
-        sec_desc_len: u32,
-    ) -> OperationResult<u32> {
-        unsafe {
-            let len = securitybaseapi::GetSecurityDescriptorLength(self.desc_ptr);
-            if len > sec_desc_len {
-                return Ok(len);
-            }
-
-            let mut ret_len = 0;
-            win32_ensure(
-                securitybaseapi::GetPrivateObjectSecurity(
-                    self.desc_ptr,
-                    sec_info,
-                    sec_desc,
-                    sec_desc_len,
-                    &raw mut ret_len,
-                ) == minwindef::TRUE,
-            )?;
-
-            Ok(len)
-        }
-    }
-
-    pub fn set_security_info(
-        &mut self,
-        sec_info: winnt::SECURITY_INFORMATION,
-        sec_desc: winnt::PSECURITY_DESCRIPTOR,
-    ) -> OperationResult<()> {
-        unsafe {
-            if securitybaseapi::IsValidSecurityDescriptor(sec_desc) == minwindef::FALSE {
-                return Err(STATUS_INVALID_PARAMETER);
-            }
-
-            win32_ensure(
-                securitybaseapi::SetPrivateObjectSecurityEx(
-                    sec_info,
-                    sec_desc,
-                    &raw mut self.desc_ptr,
-                    winnt::SEF_AVOID_PRIVILEGE_CHECK | winnt::SEF_AVOID_OWNER_CHECK,
-                    std::ptr::from_ref(&FILE_GENERIC_MAPPING).cast_mut(),
-                    ptr::null_mut(),
-                ) == minwindef::TRUE,
-            )?;
-
-            Ok(())
-        }
+        // SAFETY: Both descriptors are valid. `self.0` comes from the heap of
+        // the process, so the function can replace it.
+        check(unsafe {
+            SetPrivateObjectSecurityEx(
+                parts,
+                descriptor,
+                &raw mut self.0,
+                SEF_AVOID_PRIVILEGE_CHECK | SEF_AVOID_OWNER_CHECK,
+                &raw const FILE_GENERIC_MAPPING,
+                ptr::null_mut(),
+            )
+        })
+        .map_err(|error| to_status(&error))
     }
 }
 
 impl Drop for SecurityDescriptor {
+    #[expect(unsafe_code, reason = "HeapFree is a Windows function")]
     fn drop(&mut self) {
-        unsafe {
-            heapapi::HeapFree(heapapi::GetProcessHeap(), 0, self.desc_ptr);
-        }
+        // SAFETY: The memory comes from this heap, and the value owns it.
+        unsafe { HeapFree(GetProcessHeap(), 0, self.0) };
     }
+}
+
+fn is_too_small(error: &io::Error) -> bool {
+    error
+        .raw_os_error()
+        .and_then(|code| u32::try_from(code).ok())
+        == Some(ERROR_INSUFFICIENT_BUFFER)
+}
+
+fn to_status(error: &io::Error) -> dokan::NtStatus {
+    let code = error
+        .raw_os_error()
+        .and_then(|code| u32::try_from(code).ok());
+    code.map_or(
+        dokan::status::STATUS_UNSUCCESSFUL,
+        dokan::map_win32_error_to_ntstatus,
+    )
 }

@@ -1,3 +1,5 @@
+//! Paths, and the names of alternate streams in them.
+
 use std::{borrow::Borrow, sync::Arc};
 
 use dokan::{
@@ -6,26 +8,29 @@ use dokan::{
 };
 use widestring::{U16CStr, U16Str, U16String};
 
-use crate::{DirEntry, Entry, EntryName, EntryNameRef};
+use crate::{
+    entry::{DirEntry, Entry},
+    name::{EntryName, EntryNameRef},
+};
 
 // Use the same value as NTFS.
-pub const MAX_COMPONENT_LENGTH: u32 = 255;
+pub(crate) const MAX_COMPONENT_LENGTH: u32 = 255;
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
-pub enum StreamType {
+pub(crate) enum StreamType {
     Data,
     IndexAllocation,
     Bitmap,
 }
 
 #[derive(Debug)]
-pub struct StreamInfo<'a> {
-    pub name: &'a U16Str,
-    pub type_: StreamType,
+pub(crate) struct StreamInfo<'a> {
+    pub(crate) name: &'a U16Str,
+    pub(crate) type_: StreamType,
 }
 
 impl StreamInfo<'_> {
-    pub fn check_default(&self, is_dir: bool) -> OperationResult<bool> {
+    pub(crate) fn check_default(&self, is_dir: bool) -> OperationResult<bool> {
         if is_dir {
             if self.name.is_empty()
                 || EntryNameRef::new(self.name) == EntryName(U16String::from_str("$I30")).borrow()
@@ -49,13 +54,13 @@ impl StreamInfo<'_> {
 }
 
 #[derive(Debug)]
-pub struct FullName<'a> {
-    pub file_name: &'a U16Str,
-    pub stream_info: Option<StreamInfo<'a>>,
+pub(crate) struct FullName<'a> {
+    pub(crate) file_name: &'a U16Str,
+    pub(crate) stream_info: Option<StreamInfo<'a>>,
 }
 
 impl<'a> FullName<'a> {
-    pub fn new(name: &'a U16Str) -> OperationResult<Self> {
+    pub(crate) fn new(name: &'a U16Str) -> OperationResult<Self> {
         let name_slice = name.as_slice();
         if let Some(offset1) = name_slice.iter().position(|x| *x == ':' as u16) {
             let file_name = U16Str::from_slice(&name_slice[..offset1]);
@@ -120,7 +125,7 @@ fn find_dir_entry(cur_entry: &Arc<DirEntry>, path: &[&U16Str]) -> OperationResul
     }
 }
 
-pub fn split_path<'a>(
+pub(crate) fn split_path<'a>(
     root: &Arc<DirEntry>,
     path: &'a U16CStr,
 ) -> OperationResult<Option<(FullName<'a>, Arc<DirEntry>)>> {
