@@ -3,7 +3,7 @@
 use std::{
     fs,
     sync::{
-        Mutex, PoisonError,
+        Mutex, MutexGuard, PoisonError,
         mpsc::{self, Receiver},
     },
     thread,
@@ -19,8 +19,11 @@ use crate::{
 
 pub(crate) const MOUNT_POINT: &str = "Z:\\";
 
-/// One test at a time uses the drive letter.
-static TEST_DRIVE_LOCK: Mutex<()> = Mutex::new(());
+/// Wait until no other test of this process has a volume.
+pub(crate) fn lock_drives() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 pub(crate) struct TestDriveContext {
     signals: Receiver<HandlerSignal>,
@@ -77,9 +80,7 @@ pub(crate) fn with_test_drive(scope: impl FnOnce(&TestDriveContext)) {
     if !has_driver() {
         return;
     }
-    let _guard = TEST_DRIVE_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let _guard = lock_drives();
     // A killed test can leave the drive mounted.
     let _ = unmount(wide(MOUNT_POINT));
 

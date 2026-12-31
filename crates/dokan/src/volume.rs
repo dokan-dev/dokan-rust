@@ -27,6 +27,10 @@ use crate::{EntryKind, RequestError};
 #[must_use = "a drop of the value unmounts the volume at once. Call `wait` to serve it"]
 pub struct MountedVolume {
     handle: VolumeHandle,
+    // Only the volume owns the state. The state owns the handler, which can hold
+    // a `VolumeHandle` of its own volume, so a handle must not own the state.
+    // `drop` closes the instance before this field releases the state.
+    _state: Arc<dyn Any + Send + Sync>,
 }
 
 impl MountedVolume {
@@ -35,8 +39,8 @@ impl MountedVolume {
         Self {
             handle: VolumeHandle(Arc::new(Instance {
                 address: RwLock::new(Some(instance.expose_provenance())),
-                _state: state,
             })),
+            _state: state,
         }
     }
 
@@ -106,11 +110,10 @@ impl fmt::Debug for MountedVolume {
     }
 }
 
-/// An instance of Dokany, and what it uses.
+/// An instance of Dokany.
 struct Instance {
     /// The address of the native instance, until its close.
     address: RwLock<Option<usize>>,
-    _state: Arc<dyn Any + Send + Sync>,
 }
 
 impl Instance {
@@ -133,7 +136,8 @@ fn pointer(instance: usize) -> *mut c_void {
 /// Each path starts at the root of the volume with a backslash, as in the
 /// callbacks. For a drive `M:`, the path of `M:\dir\file` is `\dir\file`.
 ///
-/// The handle does not keep the volume mounted. After the unmount, each
+/// The handle does not keep the volume mounted, and it does not keep the handler
+/// alive. A handler can hold a handle of its own volume. After the unmount, each
 /// function returns [`RequestError::NotMounted`].
 #[derive(Clone)]
 pub struct VolumeHandle(Arc<Instance>);

@@ -211,8 +211,9 @@ impl MountOptions {
         let state = Arc::new(MountState::new(self, handler, mount_point.as_ref())?);
         let mut instance = ptr::null_mut();
         // SAFETY: Both records and the data that they name are in `state`. It
-        // outlives the instance: the volume owns it until the close, and after
-        // a failure Dokany ends its threads before it returns. Dokany writes to
+        // outlives the instance: `MountedVolume` owns it and closes the instance
+        // before it releases the state. After a failure, Dokany ends its threads
+        // before it returns. Dokany writes to
         // the options before it starts a thread, and the cell permits that. It
         // only reads the operations.
         let result = unsafe {

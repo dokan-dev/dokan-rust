@@ -1,15 +1,25 @@
 //! Tests of the volume and of the list of mount points.
 
-use std::{sync::mpsc, thread};
+use std::{
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+};
 
-use dokan::{DeviceType, MountError, MountOptions, RequestError, mount_points, unmount};
+use dokan::{
+    DeviceType, FileSystemHandler, MountError, MountOptions, RequestError, VolumeHandle,
+    mount_points, unmount,
+};
 use windows_sys::Win32::System::SystemServices::{
     FILE_CASE_PRESERVED_NAMES, FILE_CASE_SENSITIVE_SEARCH, FILE_NAMED_STREAMS, FILE_UNICODE_ON_DISK,
 };
 
 use crate::{
     handler::{HandlerSignal, TestHandler},
-    harness::{MOUNT_POINT, has_driver, with_test_drive},
+    harness::{MOUNT_POINT, has_driver, lock_drives, with_test_drive},
     win32::{self, Volume, wide},
 };
 
@@ -89,6 +99,7 @@ fn a_volume_serves_until_an_unmount() {
     if !has_driver() {
         return;
     }
+    let _guard = lock_drives();
     let (sender, signals) = mpsc::sync_channel(16);
     let volume = MountOptions::new()
         .mount(TestHandler::new(sender), wide("Y:\\"))
@@ -102,11 +113,50 @@ fn a_volume_serves_until_an_unmount() {
         handle.notify_updated(wide("\\file")),
         Err(RequestError::NotMounted)
     );
-    // The handle keeps the handler, and with it the sender.
-    drop(handle);
     assert!(
         signals
             .iter()
             .any(|signal| signal == HandlerSignal::Unmounted)
+    );
+}
+
+/// A handler that can notify its own volume, and that reports its drop.
+struct Notifier {
+    _volume: Arc<OnceLock<VolumeHandle>>,
+    dropped: Arc<AtomicBool>,
+}
+
+impl FileSystemHandler for Notifier {
+    type Context = ();
+}
+
+impl Drop for Notifier {
+    fn drop(&mut self) {
+        self.dropped.store(true, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn a_handler_with_a_handle_of_its_volume_is_dropped() {
+    if !has_driver() {
+        return;
+    }
+    let _guard = lock_drives();
+    let own_handle = Arc::new(OnceLock::new());
+    let dropped = Arc::new(AtomicBool::new(false));
+    let handler = Notifier {
+        _volume: Arc::clone(&own_handle),
+        dropped: Arc::clone(&dropped),
+    };
+    let volume = MountOptions::new().mount(handler, wide("Y:\\")).unwrap();
+    let handle = volume.handle();
+    own_handle.set(volume.handle()).unwrap();
+    assert!(!dropped.load(Ordering::SeqCst));
+
+    volume.unmount();
+    assert!(dropped.load(Ordering::SeqCst));
+    assert_eq!(
+        handle.notify_updated(wide("\\file")),
+        Err(RequestError::NotMounted)
     );
 }
