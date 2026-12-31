@@ -29,11 +29,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         .generate()?;
 
     // bindgen emits the sizes and offsets of the target above. The structures
-    // with a pointer are smaller on x86.
-    let text = bindings.to_string().replace(
-        "const _: () = {",
-        "#[cfg(target_pointer_width = \"64\")]\nconst _: () = {",
-    );
+    // with a pointer are smaller on x86. `dokan-sys` holds the lint attributes.
+    let text = bindings.to_string();
+    let attribute = "#[allow(clippy::unnecessary_operation, clippy::identity_op)]";
+    if !text.contains(attribute) {
+        return Err("bindgen emits another attribute for a layout check".into());
+    }
+    let text = text.replace(attribute, "#[cfg(target_pointer_width = \"64\")]");
     fs::write(&output, text)?;
     println!("wrote {}. Run `cargo fmt` now.", output.display());
     Ok(())

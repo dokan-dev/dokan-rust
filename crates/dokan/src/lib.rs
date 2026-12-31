@@ -204,7 +204,7 @@ pub fn map_win32_error_to_ntstatus(error: u32) -> NtStatus {
 
 #[test]
 fn can_map_win32_error_to_ntstatus() {
-    use winapi::shared::{ntstatus::STATUS_INTERNAL_ERROR, winerror::ERROR_INTERNAL_ERROR};
+    use windows_sys::Win32::Foundation::{ERROR_INTERNAL_ERROR, STATUS_INTERNAL_ERROR};
 
     assert_eq!(
         map_win32_error_to_ntstatus(ERROR_INTERNAL_ERROR).into_raw(),
@@ -289,12 +289,10 @@ pub fn map_kernel_to_user_create_file_flags(
 
 #[test]
 fn test_map_kernel_to_user_create_file_flags() {
-    use winapi::um::{
-        fileapi::OPEN_EXISTING,
-        winbase::FILE_FLAG_WRITE_THROUGH,
-        winnt::{
-            FILE_ALL_ACCESS, FILE_ATTRIBUTE_NORMAL, GENERIC_ALL, GENERIC_EXECUTE, GENERIC_READ,
-            GENERIC_WRITE,
+    use windows_sys::Win32::{
+        Foundation::{GENERIC_ALL, GENERIC_EXECUTE, GENERIC_READ, GENERIC_WRITE},
+        Storage::FileSystem::{
+            FILE_ALL_ACCESS, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_WRITE_THROUGH, OPEN_EXISTING,
         },
     };
 

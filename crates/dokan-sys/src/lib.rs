@@ -12,27 +12,21 @@
 //! [Dokany]: https://github.com/dokan-dev/dokany
 //! [`dokan`]: https://crates.io/crates/dokan
 
-// bindgen mirrors C identifiers verbatim and many declarations have no upstream
-// documentation comments. Keep the exception scoped to generated code.
-#[allow(
+// The generator keeps the names of C, and the headers do not document each item.
+#[expect(
+    missing_debug_implementations,
     missing_docs,
     non_camel_case_types,
     non_snake_case,
-    non_upper_case_globals,
-    rustdoc::bare_urls,
-    unsafe_op_in_unsafe_fn,
+    unsafe_code,
     clippy::pedantic,
-    reason = "generated directly from Dokany C headers"
+    reason = "the module is the output of bindgen"
+)]
+#[cfg_attr(
+    target_pointer_width = "64",
+    expect(clippy::identity_op, reason = "the layout checks subtract zero")
 )]
 mod bindings;
-
-/// Raw Win32 types and constants needed by the generated Dokany API.
-#[allow(
-    missing_docs,
-    non_camel_case_types,
-    clippy::unreadable_literal,
-    reason = "names and values mirror constants from the Windows SDK"
-)]
 pub mod win32;
 
 pub use bindings::*;
