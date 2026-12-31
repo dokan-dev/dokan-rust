@@ -14,6 +14,7 @@ dokan = "0.5"
 - A panic of a callback becomes an error for the caller. It does not stop the volume.
 
 The [documentation](https://docs.rs/dokan) starts with a complete file system. The
+[site of the Dokan project](https://dokan-dev.github.io/dokan-rust-doc/html/dokan/) holds a copy. The
 [`memfs` example](https://github.com/dokan-dev/dokan-rust/tree/master/crates/dokan/examples/memfs)
 adds writes, alternate streams and security descriptors.
 

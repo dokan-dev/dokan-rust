@@ -12,7 +12,8 @@ crates for the library:
 | [`dokan`](crates/dokan) [![crates.io](https://img.shields.io/crates/v/dokan)](https://crates.io/crates/dokan) | The safe API. Use this one. |
 | [`dokan-sys`](crates/dokan-sys) [![crates.io](https://img.shields.io/crates/v/dokan-sys)](https://crates.io/crates/dokan-sys) | The raw declarations of the C headers, and the build of the native library. |
 
-The [documentation of `dokan`](https://docs.rs/dokan) starts with a complete file system.
+The [documentation of `dokan`](https://docs.rs/dokan) starts with a complete file system. The
+[site of the Dokan project](https://dokan-dev.github.io/dokan-rust-doc/html/dokan/) holds a copy.
 [`memfs`](crates/dokan/examples/memfs) is a larger example: a file system in memory with writes,
 alternate streams and security descriptors.
 

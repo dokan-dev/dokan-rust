@@ -20,6 +20,8 @@ starts. The build script finds the import library in one of two ways:
 The versions of the crate, the import library and the loaded DLL must match. The build metadata of
 the crate version names the Dokany version: `+dokan231` stands for 2.3.1.
 
+- [Documentation](https://docs.rs/dokan-sys), with a copy on the
+  [site of the Dokan project](https://dokan-dev.github.io/dokan-rust-doc/html/dokan_sys/)
 - [Documentation of Dokany](https://dokan-dev.github.io/dokany-doc/html/)
 - [Changelog](https://github.com/dokan-dev/dokan-rust/blob/master/crates/dokan-sys/CHANGELOG.md)
 

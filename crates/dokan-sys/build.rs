@@ -5,7 +5,7 @@
 //! builds the DLL and the import library from the bundled sources.
 
 use std::{
-    env, fs,
+    env, fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -47,7 +47,10 @@ fn main() {
         }
         if let Some(target) = copy_to {
             fs::create_dir_all(&target).expect("create the directory of DOKAN_DLL_OUTPUT_PATH");
-            fs::copy(&dll, target.join(format!("{library}.dll"))).expect("copy the Dokany DLL");
+            let target = target.join(format!("{library}.dll"));
+            copy_library(&dll, &target).expect("copy the Dokany DLL");
+            // Cargo runs the script again if someone removes the copy.
+            println!("cargo:rerun-if-changed={}", target.display());
         }
     }
 }
@@ -86,6 +89,19 @@ fn installed_library(major_version: &str) -> Option<String> {
     let name = format!("DokanLibrary{major_version}_LibraryPath_{architecture}");
     println!("cargo:rerun-if-env-changed={name}");
     env::var(name).ok()
+}
+
+/// Copy the DLL, and give the copy the time of the bundled header.
+///
+/// Cargo compares the time of the copy with the start of this script. A copy
+/// with the current time would start the script for each build.
+fn copy_library(dll: &Path, target: &Path) -> io::Result<()> {
+    let time = fs::metadata(Path::new(LIBRARY_SOURCES).join("dokan.h"))?.modified()?;
+    fs::copy(dll, target)?;
+    fs::File::options()
+        .write(true)
+        .open(target)?
+        .set_modified(time)
 }
 
 /// Build the DLL and its import library in `directory`, and return the DLL.

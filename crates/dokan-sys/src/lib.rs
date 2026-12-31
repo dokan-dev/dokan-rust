@@ -1,5 +1,4 @@
 #![cfg(windows)]
-#![doc(html_root_url = "https://dokan-dev.github.io/dokan-rust-doc/html")]
 
 //! Raw FFI bindings for [Dokany].
 //!
