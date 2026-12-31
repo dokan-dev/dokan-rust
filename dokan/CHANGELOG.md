@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Pass `replace_if_existing = true` to `FileSystemHandler::move_file` for each
+  nonzero value of the driver. A POSIX rename that replaces a file sends 3, so
+  programs such as Git got "file exists". The other `BOOL` results of Dokany
+  also count as true for each nonzero value.
+
 ## [0.4.0] - 2026-08-07
 
 See the [migration guide](https://github.com/dokan-dev/dokan-rust/blob/dokan@v0.4.0/MIGRATION.md)

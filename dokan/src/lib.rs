@@ -148,7 +148,7 @@ pub fn is_name_in_expression(
 			expression.as_ref().as_ptr(),
 			name.as_ref().as_ptr(),
 			ignore_case.into(),
-		) == TRUE
+		) != 0
 	}
 }
 
@@ -321,7 +321,7 @@ fn test_map_kernel_to_user_create_file_flags() {
 /// Returns whether it succeeded.
 #[must_use]
 pub fn unmount(mount_point: impl AsRef<U16CStr>) -> bool {
-	unsafe { DokanRemoveMountPoint(mount_point.as_ref().as_ptr()) == TRUE }
+	unsafe { DokanRemoveMountPoint(mount_point.as_ref().as_ptr()) != 0 }
 }
 
 /// Output stream to write debug messages to.
@@ -358,7 +358,7 @@ pub fn set_lib_debug_mode(enabled: bool) {
 /// Returns `true` on success.
 #[must_use]
 pub fn set_driver_debug_mode(enabled: bool) -> bool {
-	unsafe { DokanSetDebugMode(u32::from(enabled)) == TRUE }
+	unsafe { DokanSetDebugMode(u32::from(enabled)) != 0 }
 }
 
 #[test]

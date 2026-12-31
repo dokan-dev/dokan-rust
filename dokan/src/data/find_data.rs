@@ -118,19 +118,19 @@ type FillStreamCallback = unsafe extern "system" fn(*mut WIN32_FIND_STREAM_DATA,
 struct RawFiller<'callback, T, TArg, TResult> {
 	callback: unsafe extern "system" fn(*mut T, TArg) -> TResult,
 	argument: TArg,
-	success: TResult,
+	accepted: fn(TResult) -> bool,
 	full: bool,
 	_callback_lifetime: PhantomData<&'callback mut ()>,
 }
 
-impl<T, TArg: Copy, TResult: PartialEq> RawFiller<'_, T, TArg, TResult> {
+impl<T, TArg: Copy, TResult> RawFiller<'_, T, TArg, TResult> {
 	fn push<U: ToRawStruct<T>>(&mut self, data: &U) -> FillDataResult {
 		if self.full {
 			return Ok(FillDataStatus::BufferFull);
 		}
 		let mut raw_data = data.to_raw_struct()?;
 		let result = unsafe { (self.callback)(&raw mut raw_data, self.argument) };
-		if result == self.success {
+		if (self.accepted)(result) {
 			Ok(FillDataStatus::Continue)
 		} else {
 			self.full = true;
@@ -155,7 +155,7 @@ impl DirectoryFiller<'_> {
 			raw: RawFiller {
 				callback,
 				argument,
-				success: 0,
+				accepted: |result| result == 0,
 				full: false,
 				_callback_lifetime: PhantomData,
 			},
@@ -209,7 +209,7 @@ impl StreamFiller<'_> {
 			raw: RawFiller {
 				callback,
 				argument,
-				success: 1,
+				accepted: |result| result != 0,
 				full: false,
 				_callback_lifetime: PhantomData,
 			},

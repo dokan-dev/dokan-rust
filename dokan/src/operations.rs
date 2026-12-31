@@ -18,7 +18,6 @@ use crate::{
 	status,
 };
 
-const TRUE: i32 = 1;
 const STATUS_BUFFER_OVERFLOW: crate::NtStatus = status::BUFFER_OVERFLOW;
 const STATUS_INVALID_PARAMETER: crate::NtStatus = status::INVALID_PARAMETER;
 const STATUS_OBJECT_NAME_COLLISION: crate::NtStatus = status::OBJECT_NAME_COLLISION;
@@ -310,7 +309,9 @@ pub extern "system" fn move_file<FSH: FileSystemHandler>(
 		info.handler().move_file(
 			file_name,
 			new_file_name,
-			replace_if_existing == TRUE,
+			// The driver copies the flags of FileRenameInformationEx to this
+			// value. A POSIX rename that replaces a file sends 3, not 1.
+			replace_if_existing != 0,
 			&info,
 			info.context()?,
 		)
@@ -583,4 +584,66 @@ pub extern "system" fn find_streams<FSH: FileSystemHandler>(
 			result
 		}
 	})
+}
+
+#[cfg(test)]
+mod tests {
+	use std::{mem, ptr, sync::Mutex};
+
+	use dokan_sys::{DOKAN_FILE_INFO, DOKAN_OPTIONS};
+	use widestring::U16CString;
+
+	use super::*;
+	use crate::OperationResult;
+
+	#[derive(Default)]
+	struct RenameRecorder {
+		replaced: Mutex<Vec<bool>>,
+	}
+
+	impl FileSystemHandler for RenameRecorder {
+		type Context = ();
+
+		fn move_file(
+			&self,
+			_file_name: &U16CStr,
+			_new_file_name: &U16CStr,
+			replace_if_existing: bool,
+			_info: &OperationInfo<'_, Self>,
+			_context: &Self::Context,
+		) -> OperationResult<()> {
+			self.replaced.lock().unwrap().push(replace_if_existing);
+			Ok(())
+		}
+	}
+
+	#[test]
+	fn a_rename_replaces_for_each_nonzero_flag() {
+		let handler = RenameRecorder::default();
+		let old_name = U16CString::from_str("\\old").unwrap();
+		let new_name = U16CString::from_str("\\new").unwrap();
+		// SAFETY: Both records hold only integers, arrays and raw pointers, so
+		// zero bytes are valid.
+		let (mut options, mut info) = unsafe {
+			(
+				Box::new(mem::zeroed::<DOKAN_OPTIONS>()),
+				mem::zeroed::<DOKAN_FILE_INFO>(),
+			)
+		};
+		options.GlobalContext = ptr::from_ref(&handler) as u64;
+		info.DokanOptions = &raw mut *options;
+		info.Context = Box::into_raw(Box::new(())) as u64;
+
+		// 3 is FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS.
+		for flag in [0, 1, 3, -1] {
+			let status = move_file::<RenameRecorder>(
+				old_name.as_ptr(),
+				new_name.as_ptr(),
+				flag,
+				&raw mut info,
+			);
+			assert_eq!(status, status::SUCCESS.into_raw());
+		}
+		assert_eq!(*handler.replaced.lock().unwrap(), [false, true, true, true]);
+	}
 }
