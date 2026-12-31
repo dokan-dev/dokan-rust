@@ -168,9 +168,10 @@ buffer.fill_with(|bytes| self.file.seek_read(bytes, offset))?;
 
 `CreateFileRequest::check_existing(kind)` and `check_missing()` do the checks that each file system
 needs, with the status that Windows expects. A handler can now return `NtStatus::ACCESS_DENIED` for
-each request. Before, Dokany opened the parent directory after this status if the caller asked for the
-right to remove the file, and a removal could hit the directory. If your handler has a workaround for
-that, remove it.
+each request. Before, if the caller asked for the right to remove the file, Dokany opened the parent
+directory after this status, and could then remove the file
+([dokany#1725](https://github.com/dokan-dev/dokany/issues/1725)). The crate now has a workaround. If
+your handler has one, remove it.
 
 ### Attributes
 

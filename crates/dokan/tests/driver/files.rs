@@ -167,8 +167,8 @@ fn can_reset_timeout() {
     });
 }
 
-/// After `ACCESS_DENIED`, Dokany opens the parent directory and uses it as the
-/// file. The removal would then hit the parent.
+/// Dokany 2.3.1 reports success here if it gets `ACCESS_DENIED` and can open the
+/// parent directory (dokan-dev/dokany#1725). Keep this test without the workaround.
 #[test]
 fn a_denied_open_for_a_removal_does_not_open_the_parent() {
     with_test_drive(|_| {

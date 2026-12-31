@@ -194,8 +194,11 @@ impl<H: FileSystemHandler> Callbacks<H> {
                 options: CreateOptions::from_bits_retain(options),
                 info: &info,
             });
-            // After ACCESS_DENIED for this right, Dokany opens the parent
-            // directory and uses its context for the file.
+            // WORKAROUND(dokan-dev/dokany#1725): after ACCESS_DENIED for this
+            // right, Dokany 2.3.1 opens the parent directory. If that works, it
+            // reports success for the file, removes it, and leaks the context of
+            // the parent. Dokany d0cf023 removes this logic. Return the status
+            // of the handler when the bundled Dokany has that commit.
             let created = created.map_err(|status| match status {
                 NtStatus::ACCESS_DENIED if deletes => NtStatus::CANNOT_DELETE,
                 status => status,

@@ -648,7 +648,7 @@ impl Native {
                 info,
             )
         };
-        // Dokany opens the parent directory after this status.
+        // WORKAROUND(dokan-dev/dokany#1725): Dokany must not get this status.
         let deletes = AccessRights::from_bits_retain(access).contains(AccessRights::DELETE);
         assert!(!deletes || status != NtStatus::ACCESS_DENIED.into_raw());
         // SAFETY: The function returned, so nothing else uses the record.

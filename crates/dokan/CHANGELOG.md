@@ -64,8 +64,9 @@ The API changes in many places. The
 - Soundness: `read_file` got a reference to uninitialized memory. A handler that reported too many
   bytes also sent old memory of the process to the caller.
 - `ACCESS_DENIED` from `create_file` refuses each request. If the caller asked for the right to remove
-  the file, Dokany opened the parent directory in its place, and a removal could hit the directory
-  ([#14](https://github.com/dokan-dev/dokan-rust/issues/14)).
+  the file, Dokany asked the parent directory, and could then remove the file
+  ([#14](https://github.com/dokan-dev/dokan-rust/issues/14)). This is a workaround for
+  [dokany#1725](https://github.com/dokan-dev/dokany/issues/1725).
 - Soundness: a call of `shutdown` without its `init` freed the native library below a mounted volume.
 - Soundness: a move of the mounted state ended the validity of the pointers that Dokany holds, under
   the aliasing rules of Rust.

@@ -13,7 +13,8 @@ These rules apply to each person and each agent that changes this repository.
 - `crates/dokan-fuzz`: the fuzz test. It calls the C functions of `callbacks` with generated input. The
   code is in `crates/dokan/src/fuzzing.rs`, which only `cargo fuzz` compiles.
 - `crates/dokan-sys/src/dokany`: the Dokany sources, a Git submodule. Do not change them here.
-  Report a defect to [dokan-dev/dokany](https://github.com/dokan-dev/dokany).
+  Report a defect to [dokan-dev/dokany](https://github.com/dokan-dev/dokany). If this repository must
+  avoid the defect, mark the code with `WORKAROUND(dokan-dev/dokany#<issue>)`.
 
 ## Checks
 

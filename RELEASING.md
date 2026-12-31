@@ -11,7 +11,10 @@ also needs a new version number.
 3. Compare `dokan.h`, `fileinfo.h` and `public.h` with the last version. Look for new flags, error
    codes and callbacks.
 4. Update `DOKAN_VERSION` in `crates/dokan-sys/src/lib.rs`, the metadata in `Cargo.toml`, and the
-   version in `appveyor.yml`, `.github/workflows/ci.yml` and `README.md`. The build script and a test compare the first two.
+   version in `appveyor.yml`, `.github/workflows/ci.yml` and `README.md`. The build script and a test
+   compare the first two.
+5. Search for `WORKAROUND(` in the sources. Each result names a defect of Dokany. Remove the workaround
+   if the new version has the fix.
 
 ## Check
 

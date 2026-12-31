@@ -87,9 +87,11 @@ pub trait FileSystemHandler: Send + Sync + Sized + 'static {
     ///
     /// For a request with [`AccessRights::DELETE`](crate::AccessRights::DELETE),
     /// Windows gets [`NtStatus::CANNOT_DELETE`] in place of
-    /// [`NtStatus::ACCESS_DENIED`]. Programs see the same error for both. After
-    /// `ACCESS_DENIED`, Dokany would open the parent directory and use it as the
-    /// file, so a removal could hit the directory.
+    /// [`NtStatus::ACCESS_DENIED`]. Programs see the same error for both. This is
+    /// a workaround for [a defect of Dokany 2.3.1][dokany-1725], which can remove
+    /// the file after `ACCESS_DENIED`.
+    ///
+    /// [dokany-1725]: https://github.com/dokan-dev/dokany/issues/1725
     fn create_file(
         &self,
         request: &CreateFileRequest<'_>,

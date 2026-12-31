@@ -339,6 +339,7 @@ fn a_removal_can_be_requested_and_canceled() {
     native.close();
 }
 
+/// WORKAROUND(dokan-dev/dokany#1725): remove this test with the workaround.
 #[test]
 fn a_denied_open_for_a_removal_has_another_status() {
     let other = u16cstr!("\\other");
