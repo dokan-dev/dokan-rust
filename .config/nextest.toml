@@ -1,0 +1,8 @@
+# The driver tests share one drive letter. nextest starts a process for each
+# test, so a lock in the process does not order them.
+[test-groups]
+driver = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = 'binary(driver)'
+test-group = 'driver'
