@@ -1,26 +1,26 @@
 # dokan-sys
 
-`dokan-sys` provides raw Rust FFI declarations for
-[Dokany](https://github.com/dokan-dev/dokany). The checked-in bindings are
-generated from the vendored Dokany 2.3 and Windows headers.
-
-Most applications should use the higher-level
+The raw declarations of [Dokany](https://github.com/dokan-dev/dokany), a driver and a library for
+file systems on Windows. bindgen makes them from the C headers. Most programs use the safe
 [`dokan`](https://crates.io/crates/dokan) crate instead.
 
 ```toml
 [dependencies]
-dokan-sys = "0.4"
+dokan-sys = "0.5"
 ```
 
-Rust 1.85 or newer and a Windows C toolchain are required. If
-`DokanLibrary2_LibraryPath_x64` or `DokanLibrary2_LibraryPath_x86` identifies
-an installed import library, the build script links it. Otherwise the
-published crate contains the minimal Dokany user-mode sources needed to build
-the import library and DLL.
+The crate needs Rust 1.85 and a C toolchain for the target. A program loads `dokan2.dll` when it
+starts. The build script finds the import library in one of two ways:
 
-The crate version, import library, runtime DLL, and installed driver must use
-compatible Dokany APIs.
+- If the environment variable `DokanLibrary2_LibraryPath_x64` or `DokanLibrary2_LibraryPath_x86`
+  names a directory, the script links the library there. The installer of Dokany sets both.
+- Otherwise the script builds the library from the sources in this crate. Set
+  `DOKAN_DLL_OUTPUT_PATH` to a directory to get a copy of the DLL.
 
-- [Raw API documentation](https://dokan-dev.github.io/dokan-rust-doc/html/dokan_sys/)
-- [Dokany documentation](https://dokan-dev.github.io/dokany-doc/html/)
-- [Repository](https://github.com/dokan-dev/dokan-rust)
+The versions of the crate, the import library and the loaded DLL must match. The build metadata of
+the crate version names the Dokany version: `+dokan231` stands for 2.3.1.
+
+- [Documentation of Dokany](https://dokan-dev.github.io/dokany-doc/html/)
+- [Changelog](https://github.com/dokan-dev/dokan-rust/blob/master/crates/dokan-sys/CHANGELOG.md)
+
+The crate has the MIT license. The Dokany sources in `src/dokany` have the LGPL and the MIT license.

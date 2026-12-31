@@ -1,86 +1,40 @@
-# Release checklist
+# Release
 
-The publishable crates are `dokan-sys` and `dokan`. They must be released
-together at the same core SemVer version, with `dokan-sys` published first.
-Build metadata records the bundled Dokany API version but is not a substitute
-for a core-version bump.
+`dokan-sys` and `dokan` have one version. The build metadata names the Dokany version, for example
+`0.5.0+dokan231`. crates.io ignores the metadata when it compares versions, so a new Dokany version
+also needs a new version number.
 
-## Prerequisites
+## Update Dokany
 
-- A clean checkout with the Dokany submodule initialized.
-- Windows with the Dokany 2.3 driver installed for driver integration tests.
-- Stable Rust and the declared MSRV, Rust 1.85.0.
-- A working x64 MSVC C toolchain. AppVeyor additionally covers x86 and GNU,
-  both with installed and source-built Dokany import libraries.
-- `cargo-deny` 0.20.2 and `cargo-llvm-cov` 0.8.7, with the
-  `llvm-tools-preview` Rust component installed.
+1. Check out the new tag in the submodule `crates/dokan-sys/src/dokany`.
+2. Run `mise run bindings`. It needs LLVM with libclang and the Windows SDK.
+3. Compare `dokan.h`, `fileinfo.h` and `public.h` with the last version. Look for new flags, error
+   codes and callbacks.
+4. Update `DOKAN_VERSION` in `crates/dokan-sys/src/lib.rs`, the metadata in `Cargo.toml`, and the
+   version in `appveyor.yml` and `README.md`. The build script and a test compare the first two.
 
-Verify that the workspace version, the `dokan`/`dokan-sys` dependency
-requirements, both changelogs, and the vendored Dokany version describe the
-same release.
+## Check
 
-## Required local gates
+Use Windows with the Dokany driver of the new version.
 
-Run from the repository root in PowerShell:
-
-```powershell
-.\scripts\check-workspace-policy.ps1
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --all-features --locked
-cargo deny --locked check
-cargo +1.85.0 check --workspace --all-targets --all-features --locked
-cargo test --workspace --all-features --locked -- --test-threads=1
-cargo test --workspace --all-features --locked -- --ignored --test-threads=1
-cargo llvm-cov --workspace --all-features --locked --summary-only --fail-under-lines 75 -- --test-threads=1
-
-$env:RUSTDOCFLAGS = "-D warnings"
-cargo doc --workspace --all-features --locked --no-deps
-Remove-Item Env:RUSTDOCFLAGS
-
-cargo package -p dokan-sys -p dokan --locked
-```
-
-The ignored driver timeout test is intentional, but it is still a release
-gate. Do not run the driver integration binary concurrently with itself.
-
-## Fuzz gates
-
-Normal CI performs one second of randomized property fuzzing per target. For a
-release candidate, run at least ten minutes per target:
-
-```powershell
-$env:BOLERO_RANDOM_TEST_TIME_MS = "600000"
-cargo test -p dokan-fuzz --release --test properties --locked -- --test-threads=1
-Remove-Item Env:BOLERO_RANDOM_TEST_TIME_MS
-```
-
-The same exercisers have `cargo-fuzz` entry points. On a Windows environment
-with compatible nightly libFuzzer and AddressSanitizer runtimes, disable the
-workspace release LTO and run each target:
-
-```powershell
-$env:CARGO_PROFILE_RELEASE_LTO = "false"
-cargo +nightly fuzz run api_inputs
-cargo +nightly fuzz run name_expression
-Remove-Item Env:CARGO_PROFILE_RELEASE_LTO
-```
-
-Native `cargo-fuzz` support on Windows depends on the installed LLVM sanitizer
-runtime. The Bolero campaign above is the portable Windows release gate and
-must not be skipped when that runtime is unavailable.
+1. Set the version in `[workspace.package]` and in the entries of `dokan` and `dokan-sys` in
+   `[workspace.dependencies]`.
+2. Replace "unreleased" in both changelogs with the date, and update the links at the end. If the
+   API breaks, update `MIGRATION.md`.
+3. Run `mise run ci`, `mise run msrv` and `mise run package`.
+4. Run the test of the timeout, which is slow: `cargo test -p dokan --test driver -- --ignored`.
+5. Run the fuzz tests for ten minutes each: set `BOLERO_RANDOM_TEST_TIME_MS` to `600000`, and run
+   `cargo test -p dokan-fuzz --release --test properties -- --test-threads=1`.
+6. Wait for GitHub Actions and AppVeyor. AppVeyor also tests GNU for x86, and the import library of
+   an installed Dokany.
 
 ## Publish
 
-Wait for the full AppVeyor matrix to pass, including the quality and MSRV jobs.
-Inspect the package file lists and sizes in the packaging output, then publish
-in dependency order:
-
-```powershell
+```text
 cargo publish -p dokan-sys --locked
-# Wait until the new dokan-sys version is visible in the crates.io index.
 cargo publish -p dokan --locked
 ```
 
-Create signed `dokan-sys@vX.Y.Z` and `dokan@vX.Y.Z` tags from the exact
-published commit. Confirm that each crates.io page, repository tag, generated
-documentation site, and changelog link points to that commit.
+`dokan` needs `dokan-sys`, so the order matters. Tag the published commit with
+`dokan-sys@v<version>` and `dokan@v<version>`. AppVeyor then updates the documentation at
+`dokan-dev.github.io`. Check that docs.rs built both crates.

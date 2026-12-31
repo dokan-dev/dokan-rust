@@ -7,10 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - unreleased
+
+### Added
+
+- A build for `aarch64-pc-windows-msvc`.
+- Documentation for each constant of the `win32` module.
+
 ### Changed
 
-- Upgrade to **Dokan 2.3.1**. The C interface is the same as in 2.3.0, so the
-  generated bindings do not change.
+- Upgrade to **Dokan 2.3.1**. The C interface is the same as in 2.3.0, so the declarations do not
+  change.
+- The build script reads the version from `dokan.h`. It no longer runs a program for the target, so a
+  build for another architecture works.
+
+### Fixed
+
+- The crate builds for x86 again. The checks of the layout were only valid for 64 bits.
+- docs.rs can build the documentation. The build script does not need a C toolchain there.
 
 ## [0.4.0] - 2026-08-07
 
@@ -46,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Upgrade to **Dokan 2.0.6**.
 
-[unreleased]: https://github.com/dokan-dev/dokan-rust/compare/dokan-sys@v0.4.0...HEAD
+[unreleased]: https://github.com/dokan-dev/dokan-rust/compare/dokan-sys@v0.5.0...HEAD
+[0.5.0]: https://github.com/dokan-dev/dokan-rust/compare/dokan-sys@v0.4.0...dokan-sys@v0.5.0
 [0.4.0]: https://github.com/dokan-dev/dokan-rust/compare/dokan-sys@v0.3.1...dokan-sys@v0.4.0
 [0.3.1]: https://github.com/dokan-dev/dokan-rust/releases/tag/dokan-sys@v0.3.1

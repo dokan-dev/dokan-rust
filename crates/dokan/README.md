@@ -1,26 +1,26 @@
 # dokan
 
-`dokan` is a safe, Rust-friendly wrapper for
-[Dokany](https://github.com/dokan-dev/dokany), a Windows user-mode filesystem
-library.
-
-The API provides owned filesystem/session state, typed access and create
-flags, safe security-descriptor views, crate-owned NT status values, and panic
-containment at every native callback boundary. Most filesystem implementations
-only need this crate; they do not need to depend directly on a Windows binding
-crate.
+Write a file system for Windows in safe Rust. The crate wraps
+[Dokany](https://github.com/dokan-dev/dokany), a driver and a library that pass the requests for a
+drive to a program.
 
 ```toml
 [dependencies]
-dokan = "0.4"
+dokan = "0.5"
 ```
 
-Rust 1.85 or newer and a Windows C toolchain are required. The Dokany library
-and installed driver must be compatible with the Dokany version recorded in
-the crate's build metadata. If an installed Dokany import library is not
-available, `dokan-sys` builds the bundled user-mode library from source.
+- Implement `FileSystemHandler`, and mount it with `MountOptions`.
+- Return an `NtStatus` as the error. An `io::Error` converts to it, so `?` works.
+- A panic of a callback becomes an error for the caller. It does not stop the volume.
 
-- [API documentation](https://dokan-dev.github.io/dokan-rust-doc/html/dokan/)
-- [MemFS example](https://github.com/dokan-dev/dokan-rust/tree/master/crates/dokan/examples/memfs)
-- [0.4 migration guide](https://github.com/dokan-dev/dokan-rust/blob/master/MIGRATION.md)
-- [Repository](https://github.com/dokan-dev/dokan-rust)
+The [documentation](https://docs.rs/dokan) starts with a complete file system. The
+[`memfs` example](https://github.com/dokan-dev/dokan-rust/tree/master/crates/dokan/examples/memfs)
+adds writes, alternate streams and security descriptors.
+
+The crate needs Rust 1.85, a C toolchain and an installed
+[Dokany driver](https://github.com/dokan-dev/dokany/releases) of version 2. The build metadata of
+the crate version names the Dokany version: `+dokan231` stands for 2.3.1.
+[`dokan-sys`](https://crates.io/crates/dokan-sys) describes how the native library is found or built.
+
+- [Migration from 0.3 and 0.4](https://github.com/dokan-dev/dokan-rust/blob/master/MIGRATION.md)
+- [Changelog](https://github.com/dokan-dev/dokan-rust/blob/master/crates/dokan/CHANGELOG.md)

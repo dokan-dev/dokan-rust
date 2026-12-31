@@ -1,38 +1,27 @@
-# Dokan fuzzing
+# dokan-fuzz
 
-This package keeps fuzz logic in shared exercisers so the same invariants can
-run through two engines:
+Fuzz tests for the functions of `dokan` that take arbitrary values:
 
-- Bolero property tests run on stable Rust and are part of the Windows CI gate.
-- `cargo-fuzz` targets provide coverage-guided libFuzzer entry points when a
-  compatible Windows LLVM sanitizer runtime is available.
+- the conversion of the flags of a create request, `CreateDisposition` and `NtStatus`
+- the comparison of a UTF-16 name with a pattern in the native library
 
-The targets cover:
+`src/lib.rs` holds the checks. Two engines call them.
 
-- Arbitrary native flag values, `CreateDisposition` validation, kernel-to-user
-  flag mapping, and bit-exact NT-status round trips.
-- Arbitrary non-NUL UTF-16 expressions and names passed to Dokany's native
-  expression matcher.
-
-Run the portable smoke suite with:
+Bolero runs them as normal tests on stable Rust. Each test takes one second. Set
+`BOLERO_RANDOM_TEST_TIME_MS` for a longer run. A failure prints `BOLERO_RANDOM_SEED`. Set that
+variable to repeat the case.
 
 ```text
-cargo test -p dokan-fuzz --test properties --locked
+cargo test -p dokan-fuzz --test properties
 ```
 
-Increase `BOLERO_RANDOM_TEST_TIME_MS` for a sustained randomized campaign. A
-failure reports `BOLERO_RANDOM_SEED`; set that variable to reproduce the exact
-generated case.
+`cargo fuzz` runs them with libFuzzer. It needs nightly Rust and the sanitizer runtime of LLVM. The
+release profile uses LTO, which does not work with the sanitizer:
 
-For native libFuzzer runs, install `cargo-fuzz` and use nightly Rust:
-
-```text
-cargo +nightly fuzz run api_inputs
-cargo +nightly fuzz run name_expression
+```powershell
+$env:CARGO_PROFILE_RELEASE_LTO = "false"
+cargo +nightly fuzz run --fuzz-dir crates/dokan-fuzz api-inputs
+cargo +nightly fuzz run --fuzz-dir crates/dokan-fuzz name-expression
 ```
 
-The workspace release profile uses LTO, which is incompatible with the Windows
-sanitizer objects used by these targets. Set
-`CARGO_PROFILE_RELEASE_LTO=false` for `cargo fuzz` commands. Crashes and corpus
-directories are intentionally ignored; promote minimized regressions into
-deterministic unit or integration tests before merging a fix.
+Git ignores the crashes and the corpus. Add a normal test for each defect that a run finds.

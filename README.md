@@ -1,66 +1,67 @@
-# Dokan Rust Wrapper
+# dokan-rust
 
+[![CI](https://github.com/dokan-dev/dokan-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/dokan-dev/dokan-rust/actions/workflows/ci.yml)
 [![Build status](https://ci.appveyor.com/api/projects/status/github/dokan-dev/dokan-rust?svg=true)](https://ci.appveyor.com/project/Liryna/dokan-rust)
 
-This project allows you to easily use [Dokan](https://github.com/dokan-dev/dokany) in Rust. It consists of two crates:
+Write a file system for Windows in Rust. [Dokany](https://github.com/dokan-dev/dokany) is a driver
+and a library that pass the requests for a drive to a program. This repository holds the Rust
+crates for the library:
 
-- [![crates.io](https://img.shields.io/crates/v/dokan-sys)](https://crates.io/crates/dokan-sys) `dokan-sys` provides raw bindings generated from Dokany's C headers.
+| Crate | Content |
+|---|---|
+| [`dokan`](crates/dokan) [![crates.io](https://img.shields.io/crates/v/dokan)](https://crates.io/crates/dokan) | The safe API. Use this one. |
+| [`dokan-sys`](crates/dokan-sys) [![crates.io](https://img.shields.io/crates/v/dokan-sys)](https://crates.io/crates/dokan-sys) | The raw declarations of the C headers, and the build of the native library. |
 
-- [![crates.io](https://img.shields.io/crates/v/dokan)](https://crates.io/crates/dokan) `dokan` is built on top of `dokan-sys` and provides high-level, Rust-friendly wrappers for Dokan.
-
-Generally, it is recommended to use the `dokan` crate, which has the unsafe raw bindings wrapped and is easier to use. However, if you want to access the low-level interface provided by Dokan, `dokan-sys` can save you from writing the function and structure definitions yourself.
-
-Implementing a filesystem through `dokan` does not require a direct dependency
-on a Windows binding crate. Its public API provides typed access rights,
-attributes, create options, sharing modes, security information, volume
-features, owned handles, safe security buffers, and common NT status values.
-The ABI structs are generated directly from the vendored C headers, so
-`dokan-sys` has no runtime Rust dependencies.
-
-`NtStatus` has binding-neutral `from_raw`/`into_raw` methods, which work
-directly with the integer aliases used by `windows-sys` and legacy `winapi`.
-Applications using Microsoft's projected `windows` crate can enable
-`dokan`'s `windows-interop` feature for direct `From` conversions.
-
-All dependency versions are declared once under the workspace's
-`[workspace.dependencies]`. Cargo automatically unifies these with compatible
-versions selected by an application. The default consumer graph is only
-`dokan`, `dokan-sys`, `bitflags`, and `widestring`; the larger projected
-`windows` graph and the bindgen maintainer tool are opt-in.
-
-# Build
-
-The Rust crates use the Rust 2024 edition and require Rust 1.85 or newer.
-
-`dokan-sys`, which is also a dependency of `dokan`, requires the import library of the native Dokan library in order to link against it.
-
-If the `DokanLibrary2_LibraryPath_{ARCH}` environment variable exists (`{ARCH}` can be `x86` or `x64` depending on the architecture of your target platform), `dokan-sys` will look for the import library in the directory specified by the aforementioned environment variable. These environment variables are automatically set by Dokan's installer since v1.0.0.
-
-Otherwise, `dokan-sys` will build the import library from bundled Dokan source code. The DLL file will be built as well and you can use the `DOKAN_DLL_OUTPUT_PATH` environment variable to have the build script copy it to the specified directory.
-
-Maintainers can regenerate the checked-in raw bindings with
-`cargo run -p dokan-bindgen`. This requires LLVM/libclang and the
-Windows SDK; normal builds do not.
-
-Note that the versions of the `dokan-sys` crate, the linked import library and the Dokan library loaded at runtime should be identical, or you may run into troubles. So please take care when using the `DokanLibrary2_LibraryPath_*` environment variables and [deploying your application](https://github.com/dokan-dev/dokany/wiki/How-to-package-your-application-with-Dokan#dokan-application-considerations).
-
-# Quality gates
-
-The workspace enforces shared dependency declarations, warning-free Rust,
-missing public documentation, unsafe-operation checks, and Clippy's pedantic
-group. CI covers x86/x64 MSVC and GNU builds against both installed and bundled
-Dokany libraries, plus the Rust 1.85 MSRV.
-
-Run the portable unit, driver-integration, and property-fuzz suites with:
+The [documentation of `dokan`](https://docs.rs/dokan) starts with a complete file system.
+[`memfs`](crates/dokan/examples/memfs) is a larger example: a file system in memory with writes,
+alternate streams and security descriptors.
 
 ```text
-cargo test --workspace --all-features --locked -- --test-threads=1
+cargo run --example memfs -- --mount-point M:
 ```
 
-See [RELEASING.md](RELEASING.md) for all release gates and
-[crates/dokan-fuzz/README.md](crates/dokan-fuzz/README.md) for sustained fuzz campaigns.
+To update from version 0.3 or 0.4, read [MIGRATION.md](MIGRATION.md).
 
-# Usage
+## Requirements
 
-- `dokan-sys` can be used in exactly the same way as the native Dokan library. Read [Dokan's documentation](https://dokan-dev.github.io/dokany-doc/html/) for more information.
-- `dokan` has [detailed documentation](https://dokan-dev.github.io/dokan-rust-doc/html/dokan/) and a [memfs example](https://github.com/dokan-dev/dokan-rust/tree/master/crates/dokan/examples/memfs) available. The [driver integration tests](https://github.com/dokan-dev/dokan-rust/blob/master/crates/dokan/tests/driver-integration.rs) provide additional complete examples.
+- Windows with the [Dokany driver](https://github.com/dokan-dev/dokany/releases), version 2. The
+  crates are made for version 2.3.1.
+- Rust 1.85 or newer.
+- A C toolchain for the target.
+
+| Target | State |
+|---|---|
+| `x86_64-pc-windows-msvc`, `i686-pc-windows-msvc` | tested |
+| `x86_64-pc-windows-gnu`, `i686-pc-windows-gnu` | tested |
+| `aarch64-pc-windows-msvc` | only built |
+
+## The native library
+
+A program loads `dokan2.dll` when it starts. `dokan-sys` finds the import library in one of two
+ways:
+
+- If the environment variable `DokanLibrary2_LibraryPath_x64` or `DokanLibrary2_LibraryPath_x86`
+  names a directory, `dokan-sys` links the library there. The installer of Dokany sets both.
+- Otherwise it builds the library from the Dokany sources that the crate contains. Set
+  `DOKAN_DLL_OUTPUT_PATH` to a directory to get a copy of the DLL.
+
+The versions of `dokan-sys`, the import library and the loaded DLL must match. Dokany describes
+[how to ship a program](https://github.com/dokan-dev/dokany/wiki/How-to-package-your-application-with-Dokan).
+
+## Development
+
+```text
+git clone --recurse-submodules https://github.com/dokan-dev/dokan-rust
+mise install     # Rust, prek, nextest, cargo-deny and Python
+prek install     # the hooks before a push
+mise run ci      # each check
+```
+
+[AGENTS.md](AGENTS.md) holds the rules for a change, and [RELEASING.md](RELEASING.md) the steps of
+a release. The driver tests mount the drives `Y:` and `Z:`. Without a driver, they print a message
+and pass.
+
+## License
+
+[MIT](LICENSE). The Dokany sources in `dokan-sys` have their own licenses: LGPL for the library and
+MIT for some files. See `license.lgpl.txt` and `license.mit.txt` there.

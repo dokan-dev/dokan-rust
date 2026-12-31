@@ -7,16 +7,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - unreleased
+
+The API changes in many places. The
+[migration guide](https://github.com/dokan-dev/dokan-rust/blob/master/MIGRATION.md) maps each item of
+0.3.1 and 0.4.0 to the new one.
+
+### Added
+
+- `MountedVolume::wait`, `unmount` and `is_mounted`, and `VolumeHandle::is_mounted`.
+- `OpenFile`, which holds the path, the context and the request of a callback.
+- `From<std::io::Error>` for `NtStatus`, so `?` works in a callback, and more constants.
+- `CreateFileRequest::to_win32`.
+- `RequestError`, and more values of `MountError`.
+- A `Debug` implementation for each public type, and a new export of the `widestring` crate.
+- A build for `aarch64-pc-windows-msvc`. The driver tests do not run there.
+
 ### Changed
 
 - Upgrade to **Dokan 2.3.1** through `dokan-sys`.
+- **The drop of a mounted volume unmounts it.** Before, the drop waited until someone else did. Call
+  `MountedVolume::wait` for that. The type has a new name, so old code fails to compile.
+- `MountOptions` is a builder with a `mount` function. `FileSystemMounter` is gone.
+- Each callback gets one `OpenFile` in place of three arguments.
+- `set_delete_pending` takes the place of `delete_file` and `delete_directory`. As before, `cleanup`
+  removes the file.
+- Offsets and sizes are `u64`, and numbers of bytes are `usize`. `WritePosition` states a write at
+  the end of the file.
+- `NtStatus` holds the constants of the `status` module.
+- The notifications are methods of `VolumeHandle`. Their paths start at the root of the volume, and
+  they also work if the mount point is a directory.
+- `mount_points` returns a vector of owned values.
+- Functions return a typed error in place of `false` or `None`.
+- `windows-interop` uses version 0.101 of the `windows` crate.
+- The dependencies are only for Windows. On other systems, the crate is empty.
+
+### Removed
+
+- `init` and `shutdown`. The crate starts and ends the native library itself.
+- `win32_ensure`, the aliases `STATUS_*` and the conversions between `NtStatus` and `i32`.
 
 ### Fixed
 
-- Pass `replace_if_existing = true` to `FileSystemHandler::move_file` for each
-  nonzero value of the driver. A POSIX rename that replaces a file sends 3, so
-  programs such as Git got "file exists". The other `BOOL` results of Dokany
-  also count as true for each nonzero value.
+- Pass `replace_if_existing = true` to `FileSystemHandler::move_file` for each nonzero value of the
+  driver. A POSIX rename that replaces a file sends 3, so programs such as Git got "file exists". The
+  other `BOOL` results of Dokany also count as true for each nonzero value.
+- Soundness: `read_file` got a reference to uninitialized memory. The buffer now holds zeros. A
+  handler that reported too many bytes also sent old memory of the process to the caller.
+- Soundness: a call of `shutdown` without its `init` freed the native library below a mounted volume.
+- Soundness: a move of the mounted state ended the validity of the pointers that Dokany holds, under
+  the aliasing rules of Rust.
+- A drop of the volume did not return while a callback sent a notification.
+- A time before 1601 or after the range of Windows from a program is `INVALID_PARAMETER`, not a panic.
+- `list_mount_points(true)` returned empty entries for the volumes without a UNC name.
+- The crate builds for x86 again.
 
 ## [0.4.0] - 2026-08-07
 
@@ -85,6 +129,7 @@ for the complete upgrade guide.
 - Access to dangling pointer caused panic when the file system handle was used.  
   It's the reason for `FileSystemMounter`, which keeps needed variables onto the stack.
 
-[unreleased]: https://github.com/dokan-dev/dokan-rust/compare/dokan@v0.4.0...HEAD
+[unreleased]: https://github.com/dokan-dev/dokan-rust/compare/dokan@v0.5.0...HEAD
+[0.5.0]: https://github.com/dokan-dev/dokan-rust/compare/dokan@v0.4.0...dokan@v0.5.0
 [0.4.0]: https://github.com/dokan-dev/dokan-rust/compare/dokan@v0.3.1...dokan@v0.4.0
 [0.3.1]: https://github.com/dokan-dev/dokan-rust/releases/tag/dokan@v0.3.1
