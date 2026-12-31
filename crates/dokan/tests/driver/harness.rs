@@ -43,9 +43,14 @@ impl TestDriveContext {
 }
 
 /// Return whether the driver answers, and print a message if it does not.
+///
+/// Set `DOKAN_REQUIRE_DRIVER=1` to fail without a driver, for example in CI.
 pub(crate) fn has_driver() -> bool {
     let has_driver = driver_version().is_some();
     if !has_driver {
+        let is_required =
+            std::env::var_os("DOKAN_REQUIRE_DRIVER").is_some_and(|value| value != "0");
+        assert!(!is_required, "the Dokany driver does not answer");
         eprintln!("SKIPPED: this test needs the Dokany driver, which is not installed");
     }
     has_driver
