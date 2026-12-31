@@ -61,6 +61,13 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
+      # Cargo does not put the directory of the built DLL in the path of the
+      # documentation tests.
+      - name: Put the Dokany DLL in the path
+        shell: bash
+        run: |
+          echo "DOKAN_DLL_OUTPUT_PATH=$RUNNER_TEMP\\dokany" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP\\dokany" >> "$GITHUB_PATH"
       - run: cargo nextest run --workspace --all-features --locked --no-fail-fast
       - run: cargo test --workspace --all-features --locked --doc
 
