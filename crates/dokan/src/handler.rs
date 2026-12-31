@@ -81,6 +81,14 @@ pub trait FileSystemHandler: Send + Sync + Sized + 'static {
     /// [`NtStatus::OBJECT_PATH_NOT_FOUND`], [`NtStatus::OBJECT_NAME_COLLISION`],
     /// [`NtStatus::ACCESS_DENIED`], [`NtStatus::NOT_A_DIRECTORY`] and
     /// [`NtStatus::FILE_IS_A_DIRECTORY`].
+    ///
+    /// Take care with [`NtStatus::ACCESS_DENIED`] for a request with
+    /// [`AccessRights::DELETE`](crate::AccessRights::DELETE). Dokany then asks
+    /// for the parent directory with
+    /// [`AccessRights::DELETE_CHILD`](crate::AccessRights::DELETE_CHILD). If the
+    /// handler opens it, each later callback for the file gets the context of
+    /// the directory, and a removal hits the directory. To refuse the request,
+    /// return [`NtStatus::CANNOT_DELETE`].
     fn create_file(
         &self,
         request: &CreateFileRequest<'_>,

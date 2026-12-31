@@ -79,7 +79,13 @@ fn open_existing(
         let changes = replaces(request.disposition)
             || !entry.is_dir() && request.desired_access.intersects(write);
         if changes {
-            return Err(NtStatus::ACCESS_DENIED);
+            // After ACCESS_DENIED for a request with this right, Dokany opens the
+            // directory in place of the file.
+            return Err(if request.desired_access.contains(AccessRights::DELETE) {
+                NtStatus::CANNOT_DELETE
+            } else {
+                NtStatus::ACCESS_DENIED
+            });
         }
     }
     if let Some(stream) = name.stream {
