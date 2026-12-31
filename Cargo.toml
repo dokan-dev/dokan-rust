@@ -13,7 +13,7 @@ repository = "https://github.com/dokan-dev/dokan-rust"
 license = "MIT"
 
 [workspace.dependencies]
-bindgen = "0.72"
+bindgen = "0.73"
 bitflags = "2.9"
 bolero = "0.13.4"
 cc = "1.2"
