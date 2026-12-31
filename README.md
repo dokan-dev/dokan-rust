@@ -54,7 +54,7 @@ The versions of `dokan-sys`, the import library and the loaded DLL must match. D
 
 ```text
 git clone --recurse-submodules https://github.com/dokan-dev/dokan-rust
-mise install     # Rust, prek, nextest, cargo-deny and Python
+mise install     # Rust, prek, nextest, cargo-deny, cargo-fuzz and Python
 prek install     # the hooks before a push
 mise run ci      # each check
 ```

@@ -48,11 +48,11 @@ The API changes in many places. The
   they also work if the mount point is a directory.
 - `mount_points` returns a vector of owned values.
 - Functions return a typed error in place of `false` or `None`.
-- `windows-interop` uses version 0.101 of the `windows` crate.
 - The dependencies are only for Windows. On other systems, the crate is empty.
 
 ### Removed
 
+- The feature `windows-interop`. Use `NtStatus::from_raw(status.0)` and `NTSTATUS(status.into_raw())`.
 - `init` and `shutdown`. The crate starts and ends the native library itself.
 - `win32_ensure`, the aliases `STATUS_*` and the conversions between `NtStatus` and `i32`.
 

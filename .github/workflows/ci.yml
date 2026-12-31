@@ -102,6 +102,40 @@ jobs:
       - run: cargo nextest run --workspace --all-features --locked --no-fail-fast --run-ignored all
       - run: cargo test --workspace --all-features --locked --doc
 
+  fuzz:
+    name: fuzz test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - run: rustup toolchain install nightly --profile minimal --component clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: fuzz
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      # The other jobs do not compile the code of the fuzz test.
+      - run: cargo +nightly clippy -p dokan -p dokan-fuzz --locked -- -D warnings
+        env:
+          RUSTFLAGS: --cfg fuzzing
+          CARGO_TARGET_DIR: target/fuzz-clippy
+      # Each run starts with the inputs that the last one found.
+      - uses: actions/cache@v6
+        with:
+          path: crates/dokan-fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+      - run: python scripts/fuzz.py --seconds 180
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: fuzz-failures
+          path: crates/dokan-fuzz/artifacts
+          if-no-files-found: ignore
+
   msrv:
     name: minimum Rust version
     runs-on: windows-latest

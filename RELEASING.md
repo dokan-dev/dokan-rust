@@ -23,8 +23,7 @@ Use Windows with the Dokany driver of the new version.
    API breaks, update `MIGRATION.md`.
 3. Run `mise run ci`, `mise run msrv` and `mise run package`.
 4. Run the test of the timeout, which is slow: `cargo test -p dokan --test driver -- --ignored`.
-5. Run the fuzz tests for ten minutes each: set `BOLERO_RANDOM_TEST_TIME_MS` to `600000`, and run
-   `cargo test -p dokan-fuzz --release --test properties -- --test-threads=1`.
+5. Run the fuzz test for ten minutes: `mise run fuzz -- --seconds 600`.
 6. Wait for GitHub Actions and AppVeyor. AppVeyor also tests GNU for x86.
 
 ## Publish

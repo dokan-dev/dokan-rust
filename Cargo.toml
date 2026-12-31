@@ -15,7 +15,6 @@ license = "MIT"
 [workspace.dependencies]
 bindgen = "0.73"
 bitflags = "2.9"
-bolero = "0.13.4"
 cc = "1.2"
 clap = { version = "4.5", features = ["derive"] }
 ctrlc = "3.4"
@@ -23,7 +22,6 @@ dokan = { version = "0.5.0", path = "crates/dokan" }
 dokan-sys = { version = "0.5.0", path = "crates/dokan-sys" }
 libfuzzer-sys = "0.4"
 widestring = "1.2"
-windows = { version = "0.101", default-features = false }
 windows-sys = "0.101"
 
 # The levels are `warn`, so that a new lint does not break the build of a
@@ -51,9 +49,3 @@ all = { level = "warn", priority = -1 }
 
 [profile.release]
 lto = true
-
-[profile.fuzz]
-inherits = "dev"
-opt-level = 3
-incremental = false
-codegen-units = 1

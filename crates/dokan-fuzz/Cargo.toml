@@ -2,7 +2,7 @@
 name = "dokan-fuzz"
 version.workspace = true
 authors.workspace = true
-description = "Fuzz and property-test harnesses for dokan"
+description = "Fuzz tests for dokan"
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
@@ -12,27 +12,14 @@ publish = false
 [package.metadata]
 cargo-fuzz = true
 
-[dependencies]
-dokan.workspace = true
-widestring.workspace = true
-
-# Only cargo-fuzz sets this cfg.
+# Only cargo-fuzz sets this cfg. Without it, the programs are empty.
 [target.'cfg(fuzzing)'.dependencies]
+dokan.workspace = true
 libfuzzer-sys.workspace = true
 
-[dev-dependencies]
-bolero.workspace = true
-
 [[bin]]
-name = "api-inputs"
-path = "fuzz_targets/api-inputs.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "name-expression"
-path = "fuzz_targets/name-expression.rs"
+name = "callbacks"
+path = "fuzz_targets/callbacks.rs"
 test = false
 doc = false
 bench = false

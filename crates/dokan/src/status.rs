@@ -95,6 +95,8 @@ impl NtStatus {
     pub const CANNOT_DELETE: Self = status(0xC000_0121);
 
     /// Take a value of a Windows binding crate.
+    ///
+    /// For `NTSTATUS` of the `windows` crate, use `from_raw(status.0)`.
     #[must_use]
     pub const fn from_raw(value: i32) -> Self {
         Self(value)
@@ -155,20 +157,6 @@ impl From<io::Error> for NtStatus {
     }
 }
 
-#[cfg(feature = "windows-interop")]
-impl From<windows::Win32::Foundation::NTSTATUS> for NtStatus {
-    fn from(value: windows::Win32::Foundation::NTSTATUS) -> Self {
-        Self(value.0)
-    }
-}
-
-#[cfg(feature = "windows-interop")]
-impl From<NtStatus> for windows::Win32::Foundation::NTSTATUS {
-    fn from(value: NtStatus) -> Self {
-        Self(value.0)
-    }
-}
-
 impl fmt::Debug for NtStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "NtStatus({:#010X})", self.bits())
@@ -221,12 +209,5 @@ mod tests {
         ] {
             assert_eq!(NtStatus::from(io::Error::from(kind)), status);
         }
-    }
-
-    #[cfg(feature = "windows-interop")]
-    #[test]
-    fn a_status_converts_to_the_windows_crate() {
-        let status: windows::Win32::Foundation::NTSTATUS = NtStatus::ACCESS_DENIED.into();
-        assert_eq!(NtStatus::from(status), NtStatus::ACCESS_DENIED);
     }
 }

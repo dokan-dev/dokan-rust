@@ -105,11 +105,6 @@
 //! of an installed Dokany or builds it from source. Its documentation gives the
 //! details.
 //!
-//! # Features
-//!
-//! - `windows-interop`: conversions between [`NtStatus`] and `NTSTATUS` of the
-//!   [`windows`](https://crates.io/crates/windows) crate.
-//!
 //! [Dokany]: https://github.com/dokan-dev/dokany
 //! [`dokan-sys`]: https://crates.io/crates/dokan-sys
 //! [`memfs`]: https://github.com/dokan-dev/dokan-rust/tree/master/crates/dokan/examples/memfs
@@ -120,6 +115,9 @@ mod callbacks;
 mod error;
 mod file;
 mod filler;
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing;
 mod handler;
 mod mount;
 mod operation;

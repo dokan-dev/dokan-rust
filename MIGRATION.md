@@ -231,6 +231,7 @@ return Err(NtStatus::ACCESS_DENIED);
 |---|---|
 | `status::ACCESS_DENIED`, `status::STATUS_ACCESS_DENIED` (0.4) | `NtStatus::ACCESS_DENIED` |
 | `NtStatus::from(i32)`, `i32::from(NtStatus)` (0.4) | `NtStatus::from_raw`, `NtStatus::into_raw` |
+| the feature `windows-interop` (0.4) | `NtStatus::from_raw(status.0)`, `NTSTATUS(status.into_raw())` |
 | `map_win32_error_to_ntstatus(code)` | `NtStatus::from_win32_error(code)` |
 | `win32_ensure(condition)?` | `if !condition { return Err(io::Error::last_os_error().into()) }` |
 

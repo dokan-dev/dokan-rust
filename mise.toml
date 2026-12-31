@@ -3,6 +3,7 @@ rust = "stable"
 prek = "latest"
 "cargo:cargo-nextest" = "latest"
 "cargo:cargo-deny" = "latest"
+"cargo:cargo-fuzz" = "latest"
 python = "latest"
 
 # The pre-push hooks of prek.toml run these commands.
@@ -44,6 +45,10 @@ cargo "+$msrv" check --workspace --all-targets --all-features --locked
 [tasks.package]
 description = "Build the packages for crates.io, and compile them"
 run = "cargo package -p dokan-sys -p dokan --locked"
+
+[tasks.fuzz]
+description = "Run the fuzz test (needs nightly Rust and the AddressSanitizer of Visual Studio)"
+run = "python scripts/fuzz.py"
 
 [tasks.bindings]
 description = "Write the bindings again (needs LLVM and the Windows SDK)"

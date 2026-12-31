@@ -10,7 +10,8 @@ These rules apply to each person and each agent that changes this repository.
   dependency at run time.
 - `crates/dokan-bindgen`: writes `crates/dokan-sys/src/bindings.rs`. Do not edit that file by hand.
   Run `mise run bindings`.
-- `crates/dokan-fuzz`: the fuzz tests.
+- `crates/dokan-fuzz`: the fuzz test. It calls the C functions of `callbacks` with generated input. The
+  code is in `crates/dokan/src/fuzzing.rs`, which only `cargo fuzz` compiles.
 - `crates/dokan-sys/src/dokany`: the Dokany sources, a Git submodule. Do not change them here.
   Report a defect to [dokan-dev/dokany](https://github.com/dokan-dev/dokany).
 
@@ -20,6 +21,10 @@ These rules apply to each person and each agent that changes this repository.
 the same commands before a push. `mise run ci` runs each check. Run it before a merge, on a system
 with the Dokany driver if possible. Without the driver, the driver tests print a message and pass,
 unless `DOKAN_REQUIRE_DRIVER=1` is set. CI sets it.
+
+`mise run fuzz` runs the fuzz test. CI runs it for some minutes with the corpus of the last run. If it
+fails, it prints the file with the input. Run that input again with
+`python scripts/fuzz.py callbacks --input PATH`, and add a test for the defect.
 
 ## Compatibility
 
@@ -40,6 +45,7 @@ unless `DOKAN_REQUIRE_DRIVER=1` is set. CI sets it.
   there relies on that list.
 - A `BOOL` from C is true for each value that is not zero. Do not compare it with 1.
 - The driver and other programs choose the input of a callback. Bad input is an error, not a panic.
+  When you add a callback, add it to the fuzz test too.
 - A panic must not reach C code. Each callback runs below `callbacks::guard::status`.
 - An output buffer of Dokany can be uninitialized. Fill it before you make a slice.
 - The tests of `callbacks` need no driver, so Miri can run them:
