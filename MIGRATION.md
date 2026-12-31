@@ -37,7 +37,7 @@ The raw declarations are checked-in bindgen output generated from the vendored
 Dokany headers. Regenerate them with:
 
 ```text
-cargo run -p generate-dokan-bindings
+cargo run -p dokan-bindgen
 ```
 
 The generator requires LLVM/libclang and a Windows SDK; normal crate consumers

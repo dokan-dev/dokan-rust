@@ -39,7 +39,7 @@ If the `DokanLibrary2_LibraryPath_{ARCH}` environment variable exists (`{ARCH}` 
 Otherwise, `dokan-sys` will build the import library from bundled Dokan source code. The DLL file will be built as well and you can use the `DOKAN_DLL_OUTPUT_PATH` environment variable to have the build script copy it to the specified directory.
 
 Maintainers can regenerate the checked-in raw bindings with
-`cargo run -p generate-dokan-bindings`. This requires LLVM/libclang and the
+`cargo run -p dokan-bindgen`. This requires LLVM/libclang and the
 Windows SDK; normal builds do not.
 
 Note that the versions of the `dokan-sys` crate, the linked import library and the Dokan library loaded at runtime should be identical, or you may run into troubles. So please take care when using the `DokanLibrary2_LibraryPath_*` environment variables and [deploying your application](https://github.com/dokan-dev/dokany/wiki/How-to-package-your-application-with-Dokan#dokan-application-considerations).
@@ -58,9 +58,9 @@ cargo test --workspace --all-features --locked -- --test-threads=1
 ```
 
 See [RELEASING.md](RELEASING.md) for all release gates and
-[fuzz/README.md](fuzz/README.md) for sustained fuzz campaigns.
+[crates/dokan-fuzz/README.md](crates/dokan-fuzz/README.md) for sustained fuzz campaigns.
 
 # Usage
 
 - `dokan-sys` can be used in exactly the same way as the native Dokan library. Read [Dokan's documentation](https://dokan-dev.github.io/dokany-doc/html/) for more information.
-- `dokan` has [detailed documentation](https://dokan-dev.github.io/dokan-rust-doc/html/dokan/) and a [memfs example](https://github.com/dokan-dev/dokan-rust/tree/master/dokan/examples/memfs) available. The [driver integration tests](https://github.com/dokan-dev/dokan-rust/blob/master/dokan/tests/driver-integration.rs) provide additional complete examples.
+- `dokan` has [detailed documentation](https://dokan-dev.github.io/dokan-rust-doc/html/dokan/) and a [memfs example](https://github.com/dokan-dev/dokan-rust/tree/master/crates/dokan/examples/memfs) available. The [driver integration tests](https://github.com/dokan-dev/dokan-rust/blob/master/crates/dokan/tests/driver-integration.rs) provide additional complete examples.

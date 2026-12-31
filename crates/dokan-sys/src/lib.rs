@@ -5,7 +5,7 @@
 //!
 //! The declarations in this crate are generated from the vendored Dokany
 //! headers. Regenerate `bindings.rs` with the repository's
-//! `tools/generate-bindings` utility when updating Dokany.
+//! `dokan-bindgen` crate when updating Dokany.
 //!
 //! Most applications should use the safe [`dokan`] crate instead.
 //!

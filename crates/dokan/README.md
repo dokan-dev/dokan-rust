@@ -21,6 +21,6 @@ the crate's build metadata. If an installed Dokany import library is not
 available, `dokan-sys` builds the bundled user-mode library from source.
 
 - [API documentation](https://dokan-dev.github.io/dokan-rust-doc/html/dokan/)
-- [MemFS example](https://github.com/dokan-dev/dokan-rust/tree/master/dokan/examples/memfs)
+- [MemFS example](https://github.com/dokan-dev/dokan-rust/tree/master/crates/dokan/examples/memfs)
 - [0.4 migration guide](https://github.com/dokan-dev/dokan-rust/blob/master/MIGRATION.md)
 - [Repository](https://github.com/dokan-dev/dokan-rust)

@@ -9,11 +9,11 @@ fn main() {
 	let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
 		.parent()
 		.and_then(Path::parent)
-		.expect("generator must remain under tools/generate-bindings");
-	let wrapper = workspace.join("dokan-sys/bindings/wrapper.h");
-	let output = workspace.join("dokan-sys/src/bindings.rs");
-	let dokany_sys = workspace.join("dokan-sys/src/dokany/sys");
-	let dokany_dokan = workspace.join("dokan-sys/src/dokany/dokan");
+		.expect("generator must remain in crates/dokan-bindgen");
+	let wrapper = workspace.join("crates/dokan-sys/bindings/wrapper.h");
+	let output = workspace.join("crates/dokan-sys/src/bindings.rs");
+	let dokany_sys = workspace.join("crates/dokan-sys/src/dokany/sys");
+	let dokany_dokan = workspace.join("crates/dokan-sys/src/dokany/dokan");
 
 	let bindings = bindgen::Builder::default()
 		.header(path_arg(&wrapper))

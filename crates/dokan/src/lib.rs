@@ -12,7 +12,7 @@
 //! to create a [`FileSystem`]. When dropped, the latter will block the current thread until it gets unmounted.
 //! You have to call [`init`] once before, and [`shutdown`] when you're done.
 //!
-//! The same explanations with a few lines of code: see [the MemFS example](https://github.com/dokan-dev/dokan-rust/blob/master/dokan/examples/memfs/main.rs#L1330)!
+//! The same explanations with a few lines of code: see [the MemFS example](https://github.com/dokan-dev/dokan-rust/blob/master/crates/dokan/examples/memfs/main.rs#L1330)!
 //!
 //! The high-level API provides typed access rights, attributes, create options,
 //! sharing modes, volume features, security information, and common

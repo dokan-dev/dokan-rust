@@ -1,6 +1,6 @@
 [workspace]
-members = ["dokan-sys", "dokan", "fuzz", "tools/generate-bindings"]
-default-members = ["dokan-sys", "dokan"]
+members = ["crates/*"]
+default-members = ["crates/dokan-sys", "crates/dokan"]
 resolver = "2"
 
 [workspace.package]
@@ -19,8 +19,8 @@ bolero = "0.13.4"
 cc = "1.2"
 clap = "4.5"
 ctrlc = "3.4"
-dokan = { version = "0.4.0", path = "dokan" }
-dokan-sys = { version = "0.4.0", path = "dokan-sys" }
+dokan = { version = "0.4.0", path = "crates/dokan" }
+dokan-sys = { version = "0.4.0", path = "crates/dokan-sys" }
 libfuzzer-sys = "0.4"
 parking_lot = "0.12"
 regex = "1.11"
