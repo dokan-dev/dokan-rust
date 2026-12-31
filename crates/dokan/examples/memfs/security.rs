@@ -7,7 +7,7 @@ use std::{
     ptr,
 };
 
-use dokan::{OperationResult, SecurityDescriptorRef, status::STATUS_INVALID_PARAMETER};
+use dokan::{NtStatus, OperationResult, SecurityDescriptorRef, SecurityInformation};
 use windows_sys::{
     Win32::{
         Foundation::{ERROR_INSUFFICIENT_BUFFER, FALSE, TRUE},
@@ -146,7 +146,7 @@ impl SecurityDescriptor {
         // SAFETY: Windows passes the descriptor of the caller, and the
         // reference keeps it alive.
         if !creator.is_null() && unsafe { IsValidSecurityDescriptor(creator.cast_mut()) } == FALSE {
-            return Err(STATUS_INVALID_PARAMETER);
+            return Err(NtStatus::INVALID_PARAMETER);
         }
 
         let mut created = ptr::null_mut();
@@ -161,8 +161,7 @@ impl SecurityDescriptor {
                 token.as_raw_handle(),
                 &raw const FILE_GENERIC_MAPPING,
             )
-        })
-        .map_err(|error| to_status(&error))?;
+        })?;
 
         // SAFETY: The function above made a self-relative descriptor.
         let len = unsafe { GetSecurityDescriptorLength(created) } as usize;
@@ -174,7 +173,7 @@ impl SecurityDescriptor {
         // SAFETY: `created` comes from `CreatePrivateObjectSecurity`, and
         // nothing uses it after this call.
         unsafe { DestroyPrivateObjectSecurity(&raw const created) };
-        copy.map_err(|error| to_status(&error))
+        Ok(copy?)
     }
 
     /// Create the descriptor of the root directory.
@@ -227,47 +226,55 @@ impl SecurityDescriptor {
     ///
     /// If `buffer` is too small, the function only returns the length.
     #[expect(unsafe_code, reason = "Windows copies the parts of a descriptor")]
-    pub(crate) fn get(&self, parts: u32, buffer: &mut [u8]) -> OperationResult<usize> {
-        let buffer_len = u32::try_from(buffer.len()).map_err(|_| STATUS_INVALID_PARAMETER)?;
+    pub(crate) fn get(
+        &self,
+        parts: SecurityInformation,
+        buffer: &mut [u8],
+    ) -> OperationResult<usize> {
+        let buffer_len = u32::try_from(buffer.len()).map_err(|_| NtStatus::INVALID_PARAMETER)?;
         let mut len = 0;
         // SAFETY: The descriptor is valid, and `buffer` has the stated length.
         let copied = check(unsafe {
             GetPrivateObjectSecurity(
                 self.0,
-                parts,
+                parts.bits(),
                 buffer.as_mut_ptr().cast::<c_void>(),
                 buffer_len,
                 &raw mut len,
             )
         });
         match copied {
-            Err(error) if !is_too_small(&error) => Err(to_status(&error)),
+            Err(error) if !is_too_small(&error) => Err(error.into()),
             _ => Ok(len as usize),
         }
     }
 
     /// Replace the stated parts with those of `descriptor`.
     #[expect(unsafe_code, reason = "Windows merges the two descriptors")]
-    pub(crate) fn set(&mut self, parts: u32, descriptor: &[u8]) -> OperationResult<()> {
+    pub(crate) fn set(
+        &mut self,
+        parts: SecurityInformation,
+        descriptor: &[u8],
+    ) -> OperationResult<()> {
         let descriptor: PSECURITY_DESCRIPTOR = descriptor.as_ptr().cast_mut().cast();
         // SAFETY: The I/O manager of Windows checks that the descriptor is
         // self-relative and inside its buffer.
         if unsafe { IsValidSecurityDescriptor(descriptor) } == FALSE {
-            return Err(STATUS_INVALID_PARAMETER);
+            return Err(NtStatus::INVALID_PARAMETER);
         }
         // SAFETY: Both descriptors are valid. `self.0` comes from the heap of
         // the process, so the function can replace it.
         check(unsafe {
             SetPrivateObjectSecurityEx(
-                parts,
+                parts.bits(),
                 descriptor,
                 &raw mut self.0,
                 SEF_AVOID_PRIVILEGE_CHECK | SEF_AVOID_OWNER_CHECK,
                 &raw const FILE_GENERIC_MAPPING,
                 ptr::null_mut(),
             )
-        })
-        .map_err(|error| to_status(&error))
+        })?;
+        Ok(())
     }
 }
 
@@ -284,14 +291,4 @@ fn is_too_small(error: &io::Error) -> bool {
         .raw_os_error()
         .and_then(|code| u32::try_from(code).ok())
         == Some(ERROR_INSUFFICIENT_BUFFER)
-}
-
-fn to_status(error: &io::Error) -> dokan::NtStatus {
-    let code = error
-        .raw_os_error()
-        .and_then(|code| u32::try_from(code).ok());
-    code.map_or(
-        dokan::status::STATUS_UNSUCCESSFUL,
-        dokan::map_win32_error_to_ntstatus,
-    )
 }

@@ -1,6 +1,6 @@
 //! Tests of the notifications about changes that the handler reports.
 
-use dokan::{notify_create, notify_delete, notify_rename, notify_update, notify_xattr_update};
+use dokan::EntryKind;
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ACTION_ADDED, FILE_ACTION_MODIFIED, FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_NEW_NAME,
     FILE_ACTION_RENAMED_OLD_NAME,
@@ -26,18 +26,20 @@ fn can_notify() {
                 .collect();
             assert_eq!(found, expected);
         };
-        let instance = context.instance();
+        let volume = context.handle();
+        let file = EntryKind::File;
 
-        assert!(notify_create(&instance, wide("Z:\\created"), false));
+        volume.notify_created(wide("\\created"), file).unwrap();
         expect(&[(FILE_ACTION_ADDED, "created")]);
-        assert!(notify_delete(&instance, wide("Z:\\deleted"), false));
-        expect(&[(FILE_ACTION_REMOVED, "deleted")]);
-        assert!(notify_update(&instance, wide("Z:\\updated")));
+        volume.notify_removed(wide("\\removed"), file).unwrap();
+        expect(&[(FILE_ACTION_REMOVED, "removed")]);
+        volume.notify_updated(wide("\\updated")).unwrap();
         expect(&[(FILE_ACTION_MODIFIED, "updated")]);
-        assert!(notify_xattr_update(&instance, wide("Z:\\xattr")));
+        volume.notify_xattr_updated(wide("\\xattr")).unwrap();
         expect(&[(FILE_ACTION_MODIFIED, "xattr")]);
-        let (old, new) = (wide("Z:\\old"), wide("Z:\\new"));
-        assert!(notify_rename(&instance, old, new, false, true));
+        volume
+            .notify_renamed(wide("\\old"), wide("\\new"), file)
+            .unwrap();
         expect(&[
             (FILE_ACTION_RENAMED_OLD_NAME, "old"),
             (FILE_ACTION_RENAMED_NEW_NAME, "new"),

@@ -26,6 +26,10 @@
     target_pointer_width = "64",
     expect(clippy::identity_op, reason = "the layout checks subtract zero")
 )]
+#[cfg_attr(
+    doc,
+    expect(rustdoc::bare_urls, reason = "the comments of the headers hold URLs")
+)]
 mod bindings;
 pub mod win32;
 

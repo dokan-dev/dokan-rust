@@ -1,96 +1,67 @@
-//! In-memory Dokany filesystem demonstrating the high-level `dokan` API.
+//! A file system in memory, as an example for the `dokan` crate.
+//!
+//! It supports alternate streams, security descriptors and mapped files. The
+//! content is lost at the unmount.
+//!
+//! Run it with `cargo run --example memfs -- --mount-point M:`.
 
+mod create;
 mod entry;
 mod handler;
 mod name;
 mod path;
+mod rename;
 mod security;
 
-use clap::{Arg, ArgAction, Command};
-use dokan::{FileSystemMounter, MountFlags, MountOptions, init, shutdown, unmount};
+use std::error::Error;
+
+use clap::Parser;
+use dokan::{MountFlags, MountOptions, unmount};
 use widestring::U16CString;
 
-use crate::handler::MemFsHandler;
+use crate::handler::MemFs;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let matches = Command::new("dokan-rust memfs example")
-        .author(env!("CARGO_PKG_AUTHORS"))
-        .arg(
-            Arg::new("mount_point")
-                .short('m')
-                .long("mount-point")
-                .num_args(1)
-                .value_name("MOUNT_POINT")
-                .required(true)
-                .help("Mount point path."),
-        )
-        .arg(
-            Arg::new("single_thread")
-                .short('t')
-                .long("single-thread")
-                .help("Force a single thread. Otherwise Dokan will allocate the number of threads regarding the workload.")
-                .action(ArgAction::SetTrue),
-        )
-        .arg(
-            Arg::new("dokan_debug")
-                .short('d')
-                .long("dokan-debug")
-                .help("Enable Dokan's debug output.")
-                .action(ArgAction::SetTrue),
-        )
-        .arg(
-            Arg::new("removable")
-                .short('r')
-                .long("removable")
-                .help("Mount as a removable drive.")
-                .action(ArgAction::SetTrue),
-        )
-        .get_matches();
+/// Mount a file system in memory.
+#[derive(Debug, Parser)]
+struct Arguments {
+    /// Drive letter, or an empty directory on an NTFS volume.
+    #[arg(short, long)]
+    mount_point: String,
+    /// Handle one request at a time.
+    #[arg(short = 't', long)]
+    single_thread: bool,
+    /// Print the debug messages of Dokany.
+    #[arg(short, long)]
+    dokan_debug: bool,
+    /// Mount as a removable drive.
+    #[arg(short, long)]
+    removable: bool,
+}
 
-    let mount_point = U16CString::from_str(matches.get_one::<String>("mount_point").unwrap())?;
-
+fn main() -> Result<(), Box<dyn Error>> {
+    let arguments = Arguments::parse();
     let mut flags = MountFlags::ALT_STREAM;
-    if matches.get_flag("dokan_debug") {
-        flags |= MountFlags::DEBUG | MountFlags::STDERR;
-    }
-    if matches.get_flag("removable") {
-        flags |= MountFlags::REMOVABLE;
-    }
+    flags.set(
+        MountFlags::DEBUG | MountFlags::STDERR,
+        arguments.dokan_debug,
+    );
+    flags.set(MountFlags::REMOVABLE, arguments.removable);
 
-    let options = MountOptions {
-        single_thread: matches.get_flag("single_thread"),
-        flags,
-        ..Default::default()
-    };
+    let mount_point = U16CString::from_str(&arguments.mount_point)?;
+    let volume = MountOptions::new()
+        .flags(flags)
+        .single_thread(arguments.single_thread)
+        .mount(MemFs::new()?, &mount_point)?;
+    println!("Mounted. Press Ctrl+C to unmount.");
 
-    let handler = MemFsHandler::new();
-
-    init();
-
-    let mounter = FileSystemMounter::new(handler, &mount_point, options);
-
-    println!("File system will mount...");
-
-    let file_system = mounter.mount()?;
-
-    // Another thread can unmount the file system.
-    let mount_point = mount_point.clone();
     ctrlc::set_handler(move || {
-        if unmount(&mount_point) {
-            println!("File system will unmount...");
-        } else {
-            eprintln!("Failed to unmount file system.");
+        if let Err(error) = unmount(&mount_point) {
+            eprintln!("cannot unmount: {error}");
         }
-    })
-    .expect("failed to set Ctrl-C handler");
-
-    println!("File system is mounted, press Ctrl-C to unmount.");
-
-    drop(file_system);
-
-    println!("File system is unmounted.");
-
-    shutdown();
-
+    })?;
+    // The volume serves requests until the handler above or another program
+    // unmounts it.
+    volume.wait();
+    println!("Unmounted.");
     Ok(())
 }

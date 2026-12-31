@@ -145,7 +145,6 @@ fn can_get_operation_info() {
                 paging_io: false,
                 synchronous_io: false,
                 no_cache: false,
-                write_to_eof: false,
                 single_thread: true,
                 mount_flags: test_flags(),
                 mount_point: Some(wide(MOUNT_POINT)),

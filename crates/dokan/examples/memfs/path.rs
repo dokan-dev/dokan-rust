@@ -1,150 +1,85 @@
 //! Paths, and the names of alternate streams in them.
 
-use std::{borrow::Borrow, sync::Arc};
+use std::sync::Arc;
 
-use dokan::{
-    OperationResult,
-    status::{STATUS_ACCESS_DENIED, STATUS_OBJECT_NAME_INVALID, STATUS_OBJECT_PATH_NOT_FOUND},
-};
-use widestring::{U16CStr, U16Str, U16String};
+use dokan::{NtStatus, OperationResult};
+use widestring::{U16CStr, U16Str, u16str};
 
-use crate::{
-    entry::{DirEntry, Entry},
-    name::{EntryName, EntryNameRef},
-};
+use crate::{entry::Entry, name::EntryNameRef};
 
-// Use the same value as NTFS.
+/// The largest number of units in a name. NTFS has the same limit.
 pub(crate) const MAX_COMPONENT_LENGTH: u32 = 255;
 
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
-pub(crate) enum StreamType {
-    Data,
-    IndexAllocation,
-    Bitmap,
-}
+const BACKSLASH: u16 = b'\\' as u16;
+const COLON: u16 = b':' as u16;
 
-#[derive(Debug)]
-pub(crate) struct StreamInfo<'a> {
-    pub(crate) name: &'a U16Str,
-    pub(crate) type_: StreamType,
-}
-
-impl StreamInfo<'_> {
-    pub(crate) fn check_default(&self, is_dir: bool) -> OperationResult<bool> {
-        if is_dir {
-            if self.name.is_empty()
-                || EntryNameRef::new(self.name) == EntryName(U16String::from_str("$I30")).borrow()
-            {
-                if self.type_ == StreamType::IndexAllocation {
-                    Ok(true)
-                } else {
-                    Err(STATUS_OBJECT_NAME_INVALID)
-                }
-            } else if self.type_ == StreamType::Data {
-                Ok(false)
-            } else {
-                Err(STATUS_OBJECT_NAME_INVALID)
-            }
-        } else if self.type_ == StreamType::Data {
-            Ok(self.name.is_empty())
-        } else {
-            Err(STATUS_OBJECT_NAME_INVALID)
-        }
-    }
-}
-
+/// The last part of a path: `name`, `name:stream` or `name:stream:$DATA`.
 #[derive(Debug)]
 pub(crate) struct FullName<'a> {
-    pub(crate) file_name: &'a U16Str,
-    pub(crate) stream_info: Option<StreamInfo<'a>>,
+    pub(crate) file: &'a U16Str,
+    /// The alternate stream. `None` stands for the normal content of a file,
+    /// also in the form `name::$DATA`, or for the entries of a directory.
+    pub(crate) stream: Option<&'a U16Str>,
 }
 
 impl<'a> FullName<'a> {
-    pub(crate) fn new(name: &'a U16Str) -> OperationResult<Self> {
-        let name_slice = name.as_slice();
-        if let Some(offset1) = name_slice.iter().position(|x| *x == ':' as u16) {
-            let file_name = U16Str::from_slice(&name_slice[..offset1]);
-            let stream_info = &name_slice[offset1 + 1..];
-            if let Some(offset2) = stream_info.iter().position(|x| *x == ':' as u16) {
-                let stream_type_str =
-                    EntryNameRef::new(U16Str::from_slice(&stream_info[offset2 + 1..]));
-                let stream_type = if stream_type_str
-                    == EntryName(U16String::from_str("$DATA")).borrow()
-                {
-                    StreamType::Data
-                } else if stream_type_str
-                    == EntryName(U16String::from_str("$INDEX_ALLOCATION")).borrow()
-                {
-                    StreamType::IndexAllocation
-                } else if stream_type_str == EntryName(U16String::from_str("$BITMAP")).borrow() {
-                    StreamType::Bitmap
-                } else {
-                    return Err(STATUS_OBJECT_NAME_INVALID);
-                };
-                Ok(Self {
-                    file_name,
-                    stream_info: Some(StreamInfo {
-                        name: U16Str::from_slice(&stream_info[..offset2]),
-                        type_: stream_type,
-                    }),
-                })
-            } else {
-                Ok(Self {
-                    file_name,
-                    stream_info: Some(StreamInfo {
-                        name: U16Str::from_slice(stream_info),
-                        type_: StreamType::Data,
-                    }),
-                })
-            }
+    pub(crate) fn parse(name: &'a U16Str) -> OperationResult<Self> {
+        let mut parts = name.as_slice().split(|unit| *unit == COLON);
+        let mut part = || parts.next().map(U16Str::from_slice);
+        let file = part().unwrap_or_default();
+        let (stream, kind) = (part(), part());
+        if part().is_some() || file.len() > MAX_COMPONENT_LENGTH as usize {
+            return Err(NtStatus::OBJECT_NAME_INVALID);
+        }
+        let Some(stream) = stream else {
+            return Ok(Self { file, stream: None });
+        };
+
+        let is = |text: &U16Str, expected| EntryNameRef::new(text) == EntryNameRef::new(expected);
+        let kind = kind.unwrap_or(u16str!("$DATA"));
+        if is(kind, u16str!("$DATA")) {
+            let stream = Some(stream).filter(|stream| !stream.is_empty());
+            Ok(Self { file, stream })
+        } else if is(kind, u16str!("$INDEX_ALLOCATION"))
+            && (stream.is_empty() || is(stream, u16str!("$I30")))
+        {
+            // This names the entries of a directory.
+            Ok(Self { file, stream: None })
         } else {
-            Ok(Self {
-                file_name: name,
-                stream_info: None,
-            })
+            Err(NtStatus::OBJECT_NAME_INVALID)
         }
     }
 }
 
-fn find_dir_entry(cur_entry: &Arc<DirEntry>, path: &[&U16Str]) -> OperationResult<Arc<DirEntry>> {
-    if let Some(name) = path.first() {
-        if name.len() > MAX_COMPONENT_LENGTH as usize {
-            return Err(STATUS_OBJECT_NAME_INVALID);
-        }
-        match cur_entry
-            .children
+/// Find the directory of a path, and return it with the last part.
+///
+/// The result is `None` for the root.
+pub(crate) fn resolve<'a>(
+    root: &Arc<Entry>,
+    path: &'a U16CStr,
+) -> OperationResult<Option<(Arc<Entry>, FullName<'a>)>> {
+    let mut parts = path
+        .as_slice()
+        .split(|unit| *unit == BACKSLASH)
+        .filter(|part| !part.is_empty())
+        .map(U16Str::from_slice);
+    let Some(name) = parts.next_back() else {
+        return Ok(None);
+    };
+    let mut directory = Arc::clone(root);
+    for part in parts {
+        let children = directory
+            .children()
+            .map_err(|_| NtStatus::OBJECT_PATH_NOT_FOUND)?;
+        let child = children
             .read()
             .unwrap()
-            .get(EntryNameRef::new(name))
-        {
-            Some(Entry::Directory(dir)) => find_dir_entry(dir, &path[1..]),
-            _ => Err(STATUS_OBJECT_PATH_NOT_FOUND),
-        }
-    } else {
-        Ok(Arc::clone(cur_entry))
+            .get(EntryNameRef::new(part))
+            .cloned();
+        directory = child.ok_or(NtStatus::OBJECT_PATH_NOT_FOUND)?;
     }
-}
-
-pub(crate) fn split_path<'a>(
-    root: &Arc<DirEntry>,
-    path: &'a U16CStr,
-) -> OperationResult<Option<(FullName<'a>, Arc<DirEntry>)>> {
-    let path = path
-        .as_slice()
-        .split(|x| *x == '\\' as u16)
-        .filter(|s| !s.is_empty())
-        .map(U16Str::from_slice)
-        .collect::<Vec<_>>();
-    if path.is_empty() {
-        Ok(None)
-    } else {
-        let name = *path.iter().last().unwrap();
-        if name.len() > MAX_COMPONENT_LENGTH as usize {
-            return Err(STATUS_OBJECT_NAME_INVALID);
-        }
-        Ok(Some((
-            FullName::new(name).map_err(|_| STATUS_ACCESS_DENIED)?,
-            find_dir_entry(root, &path[..path.len() - 1])?,
-        )))
+    if !directory.is_dir() {
+        return Err(NtStatus::OBJECT_PATH_NOT_FOUND);
     }
+    Ok(Some((directory, FullName::parse(name)?)))
 }

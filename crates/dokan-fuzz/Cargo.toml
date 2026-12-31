@@ -14,22 +14,25 @@ cargo-fuzz = true
 
 [dependencies]
 dokan.workspace = true
-libfuzzer-sys.workspace = true
 widestring.workspace = true
+
+# Only cargo-fuzz sets this cfg.
+[target.'cfg(fuzzing)'.dependencies]
+libfuzzer-sys.workspace = true
 
 [dev-dependencies]
 bolero.workspace = true
 
 [[bin]]
-name = "api_inputs"
-path = "fuzz_targets/api_inputs.rs"
+name = "api-inputs"
+path = "fuzz_targets/api-inputs.rs"
 test = false
 doc = false
 bench = false
 
 [[bin]]
-name = "name_expression"
-path = "fuzz_targets/name_expression.rs"
+name = "name-expression"
+path = "fuzz_targets/name-expression.rs"
 test = false
 doc = false
 bench = false

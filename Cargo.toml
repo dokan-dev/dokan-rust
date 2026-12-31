@@ -4,7 +4,7 @@ default-members = ["crates/dokan-sys", "crates/dokan"]
 resolver = "2"
 
 [workspace.package]
-version = "0.4.0+dokan231"
+version = "0.5.0+dokan231"
 authors = ["DDoSolitary <DDoSolitary@gmail.com>"]
 edition = "2024"
 rust-version = "1.85"
@@ -17,10 +17,10 @@ bindgen = "0.72"
 bitflags = "2.9"
 bolero = "0.13.4"
 cc = "1.2"
-clap = "4.5"
+clap = { version = "4.5", features = ["derive"] }
 ctrlc = "3.4"
-dokan = { version = "0.4.0", path = "crates/dokan" }
-dokan-sys = { version = "0.4.0", path = "crates/dokan-sys" }
+dokan = { version = "0.5.0", path = "crates/dokan" }
+dokan-sys = { version = "0.5.0", path = "crates/dokan-sys" }
 libfuzzer-sys = "0.4"
 widestring = "1.2"
 windows = { version = "0.101", default-features = false }

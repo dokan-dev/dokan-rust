@@ -2,51 +2,41 @@ use std::time::SystemTime;
 
 use dokan_sys::win32::BY_HANDLE_FILE_INFORMATION;
 
-use crate::{
-    FileAttributes,
-    to_file_time::{ToFileTime, split_u64},
-};
+use super::file_time::{split, to_filetime};
+use crate::FileAttributes;
 
-/// Information about a file returned by [`FileSystemHandler::get_file_information`].
+/// The attributes, the times and the size of a file.
 ///
-/// [`FileSystemHandler::get_file_information`]: crate::FileSystemHandler::get_file_information
-#[derive(Debug, Clone)]
+/// [`FileSystemHandler::file_information`](crate::FileSystemHandler::file_information)
+/// returns it.
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub struct FileInfo {
-    /// Attribute flags of the file.
-    ///
-    /// It can be combination of one or more [file attribute constants] defined by Windows.
-    ///
-    /// [file attribute constants]: https://docs.microsoft.com/en-us/windows/win32/fileio/file-attribute-constants
+    /// Attributes. A directory needs [`FileAttributes::DIRECTORY`], and a file
+    /// without another attribute needs [`FileAttributes::NORMAL`].
     pub attributes: FileAttributes,
-
-    /// The time when the file was created.
+    /// Time of the creation. Windows cannot represent a time before 1601.
     pub creation_time: SystemTime,
-
-    /// The time when the file was last accessed.
+    /// Time of the last access.
     pub last_access_time: SystemTime,
-
-    /// The time when the file was last written to.
+    /// Time of the last write.
     pub last_write_time: SystemTime,
-
-    /// Size of the file.
+    /// Size of the content in bytes.
     pub file_size: u64,
-
-    /// Number of hardlinks to the file.
+    /// Number of hard links.
     pub number_of_links: u32,
-
-    /// The index that uniquely identifies the file in a volume.
+    /// Number that identifies the file on the volume.
     pub file_index: u64,
 }
 
 impl FileInfo {
-    pub(crate) fn to_raw_struct(&self) -> BY_HANDLE_FILE_INFORMATION {
-        let (file_size_low, file_size_high) = split_u64(self.file_size);
-        let (file_index_low, file_index_high) = split_u64(self.file_index);
+    pub(crate) fn to_raw_struct(self) -> BY_HANDLE_FILE_INFORMATION {
+        let (file_size_low, file_size_high) = split(self.file_size);
+        let (file_index_low, file_index_high) = split(self.file_index);
         BY_HANDLE_FILE_INFORMATION {
             dwFileAttributes: self.attributes.bits(),
-            ftCreationTime: self.creation_time.to_filetime(),
-            ftLastAccessTime: self.last_access_time.to_filetime(),
-            ftLastWriteTime: self.last_write_time.to_filetime(),
+            ftCreationTime: to_filetime(self.creation_time),
+            ftLastAccessTime: to_filetime(self.last_access_time),
+            ftLastWriteTime: to_filetime(self.last_write_time),
             dwVolumeSerialNumber: 0,
             nFileSizeHigh: file_size_high,
             nFileSizeLow: file_size_low,

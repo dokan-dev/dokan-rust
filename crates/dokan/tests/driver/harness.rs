@@ -1,7 +1,6 @@
 //! The mount of the test filesystem.
 
 use std::{
-    cell::RefCell,
     fs,
     sync::{
         Mutex, PoisonError,
@@ -11,10 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use dokan::{
-    FileSystemHandle, FileSystemMounter, MountFlags, MountOptions, get_driver_version, init,
-    shutdown, unmount,
-};
+use dokan::{MountFlags, MountOptions, MountedVolume, VolumeHandle, driver_version, unmount};
 
 use crate::{
     handler::{HandlerSignal, TestHandler},
@@ -26,28 +22,26 @@ pub(crate) const MOUNT_POINT: &str = "Z:\\";
 /// One test at a time uses the drive letter.
 static TEST_DRIVE_LOCK: Mutex<()> = Mutex::new(());
 
-pub(crate) struct TestDriveContext<'a> {
-    rx_instance: &'a Receiver<FileSystemHandle>,
-    rx_signal: &'a Receiver<HandlerSignal>,
-    instance: RefCell<Option<FileSystemHandle>>,
+pub(crate) struct TestDriveContext {
+    signals: Receiver<HandlerSignal>,
+    volume: MountedVolume,
 }
 
-impl TestDriveContext<'_> {
+impl TestDriveContext {
     pub(crate) fn signal(&self) -> HandlerSignal {
-        self.rx_signal.recv().unwrap()
+        self.signals
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the handler reports a call")
     }
 
-    pub(crate) fn instance(&self) -> FileSystemHandle {
-        self.instance
-            .borrow_mut()
-            .get_or_insert_with(|| self.rx_instance.recv().unwrap())
-            .clone()
+    pub(crate) fn handle(&self) -> VolumeHandle {
+        self.volume.handle()
     }
 }
 
 /// Return whether the driver answers, and print a message if it does not.
 pub(crate) fn has_driver() -> bool {
-    let has_driver = get_driver_version() != 0;
+    let has_driver = driver_version().is_some();
     if !has_driver {
         eprintln!("SKIPPED: this test needs the Dokany driver, which is not installed");
     }
@@ -79,47 +73,35 @@ fn wait_until_ready() {
 /// Mount the test filesystem, run `scope`, and unmount it.
 ///
 /// Without a driver, the function prints a message and does not run `scope`.
-pub(crate) fn with_test_drive(scope: impl FnOnce(TestDriveContext<'_>)) {
+pub(crate) fn with_test_drive(scope: impl FnOnce(&TestDriveContext)) {
     if !has_driver() {
         return;
     }
     let _guard = TEST_DRIVE_LOCK
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-
-    init();
-    // A failed test can leave the drive mounted.
+    // A killed test can leave the drive mounted.
     let _ = unmount(wide(MOUNT_POINT));
 
-    let (tx_instance, rx_instance) = mpsc::sync_channel(1);
-    let (tx_signal, rx_signal) = mpsc::sync_channel(1024);
-    let drive_thread = thread::spawn(move || {
-        let options = MountOptions {
-            single_thread: true,
-            flags: test_flags(),
-            timeout: Duration::from_secs(15),
-            allocation_unit_size: 1024,
-            sector_size: 1024,
-            ..Default::default()
-        };
-        let handler = TestHandler::new(tx_signal);
-        let volume = FileSystemMounter::new(handler, wide(MOUNT_POINT), options)
-            .mount()
-            .unwrap();
-        tx_instance.send(volume.instance()).unwrap();
-        drop(volume);
-    });
-    assert_eq!(rx_signal.recv().unwrap(), HandlerSignal::Mounted);
+    let (sender, signals) = mpsc::sync_channel(1024);
+    let volume = MountOptions::new()
+        .single_thread(true)
+        .flags(test_flags())
+        .timeout(Duration::from_secs(15))
+        .allocation_unit_size(1024)
+        .sector_size(1024)
+        .mount(TestHandler::new(sender), wide(MOUNT_POINT))
+        .unwrap();
+    let context = TestDriveContext { signals, volume };
+    assert_eq!(context.signal(), HandlerSignal::Mounted);
     wait_until_ready();
 
-    scope(TestDriveContext {
-        rx_signal: &rx_signal,
-        rx_instance: &rx_instance,
-        instance: RefCell::new(None),
-    });
+    scope(&context);
 
-    assert!(unmount(wide(MOUNT_POINT)));
-    assert_eq!(rx_signal.recv().unwrap(), HandlerSignal::Unmounted);
-    drive_thread.join().unwrap();
-    shutdown();
+    let TestDriveContext { signals, volume } = context;
+    let handle = volume.handle();
+    assert!(handle.is_mounted());
+    drop(volume);
+    assert!(!handle.is_mounted());
+    assert_eq!(signals.recv().unwrap(), HandlerSignal::Unmounted);
 }

@@ -1,318 +1,227 @@
 //! The tree of files and directories, and the state of an open file.
+//!
+//! Each lock covers one node. A function that needs the locks of a directory
+//! and of an entry in it takes the lock of the directory first.
 
 use std::{
-    borrow::Borrow,
     collections::HashMap,
     sync::{
         Arc, Mutex, RwLock, Weak,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU32, Ordering},
     },
     time::SystemTime,
 };
 
-use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
-    FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_READONLY,
-    FILE_ATTRIBUTE_SYSTEM, FILE_ATTRIBUTE_TEMPORARY,
-};
+use dokan::{EntryKind, FileAttributes, FileTimeOperation, NtStatus, OperationResult};
 
-use crate::{
-    name::{EntryName, EntryNameRef},
-    security::SecurityDescriptor,
-};
+use crate::{name::EntryName, security::SecurityDescriptor};
 
-#[derive(Debug)]
-pub(crate) struct AltStream {
-    pub(crate) handle_count: u32,
-    pub(crate) delete_pending: bool,
-    pub(crate) data: Vec<u8>,
-}
+/// The content of a file or of one of its streams.
+pub(crate) type Data = Arc<RwLock<Vec<u8>>>;
 
-impl AltStream {
-    pub(crate) fn new() -> Self {
-        Self {
-            handle_count: 0,
-            delete_pending: false,
-            data: Vec::new(),
-        }
-    }
-}
+/// The children of a directory.
+pub(crate) type Children = HashMap<EntryName, Arc<Entry>>;
 
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
-pub(crate) struct Attributes {
-    pub(crate) value: u32,
-}
+/// The attributes that a file can have here.
+pub(crate) const SUPPORTED_ATTRIBUTES: FileAttributes = FileAttributes::ARCHIVE
+    .union(FileAttributes::HIDDEN)
+    .union(FileAttributes::NOT_CONTENT_INDEXED)
+    .union(FileAttributes::OFFLINE)
+    .union(FileAttributes::READ_ONLY)
+    .union(FileAttributes::SYSTEM)
+    .union(FileAttributes::TEMPORARY);
 
-impl Attributes {
-    pub(crate) fn new(attrs: u32) -> Self {
-        const SUPPORTED_ATTRS: u32 = FILE_ATTRIBUTE_ARCHIVE
-            | FILE_ATTRIBUTE_HIDDEN
-            | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED
-            | FILE_ATTRIBUTE_OFFLINE
-            | FILE_ATTRIBUTE_READONLY
-            | FILE_ATTRIBUTE_SYSTEM
-            | FILE_ATTRIBUTE_TEMPORARY;
-        Self {
-            value: attrs & SUPPORTED_ATTRS,
-        }
-    }
-
-    pub(crate) fn get_output_attrs(self, is_dir: bool) -> u32 {
-        let mut attrs = self.value;
-        if is_dir {
-            attrs |= FILE_ATTRIBUTE_DIRECTORY;
-        }
-        if attrs == 0 {
-            attrs = FILE_ATTRIBUTE_NORMAL;
-        }
-        attrs
-    }
-}
-
+/// The properties of a file or directory.
 #[derive(Debug)]
 pub(crate) struct Stat {
-    pub(crate) id: u64,
-    pub(crate) attrs: Attributes,
-    pub(crate) ctime: SystemTime,
-    pub(crate) mtime: SystemTime,
-    pub(crate) atime: SystemTime,
-    pub(crate) sec_desc: SecurityDescriptor,
-    pub(crate) handle_count: u32,
-    pub(crate) delete_pending: bool,
-    pub(crate) parent: Weak<DirEntry>,
-    pub(crate) alt_streams: HashMap<EntryName, Arc<RwLock<AltStream>>>,
+    pub(crate) attributes: FileAttributes,
+    pub(crate) created: SystemTime,
+    pub(crate) accessed: SystemTime,
+    pub(crate) written: SystemTime,
+    pub(crate) security: SecurityDescriptor,
+    /// The directory of the entry. The root has none.
+    pub(crate) parent: Weak<Entry>,
+    /// The alternate streams of the entry.
+    pub(crate) streams: HashMap<EntryName, Data>,
 }
 
 impl Stat {
+    pub(crate) fn is_read_only(&self) -> bool {
+        self.attributes.contains(FileAttributes::READ_ONLY)
+    }
+
+    /// Record a change of the content.
+    pub(crate) fn touch(&mut self) {
+        self.written = SystemTime::now();
+        self.accessed = self.written;
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum Node {
+    File(Data),
+    Directory(RwLock<Children>),
+}
+
+/// A file or directory.
+#[derive(Debug)]
+pub(crate) struct Entry {
+    /// Number that identifies the entry on the volume.
+    pub(crate) id: u64,
+    pub(crate) node: Node,
+    pub(crate) stat: RwLock<Stat>,
+    open_handles: AtomicU32,
+}
+
+impl Entry {
     pub(crate) fn new(
         id: u64,
-        attrs: u32,
-        sec_desc: SecurityDescriptor,
-        parent: Weak<DirEntry>,
+        kind: EntryKind,
+        attributes: FileAttributes,
+        security: SecurityDescriptor,
+        parent: Weak<Self>,
     ) -> Self {
         let now = SystemTime::now();
         Self {
             id,
-            attrs: Attributes::new(attrs),
-            ctime: now,
-            mtime: now,
-            atime: now,
-            sec_desc,
-            handle_count: 0,
-            delete_pending: false,
-            parent,
-            alt_streams: HashMap::new(),
-        }
-    }
-
-    pub(crate) fn update_atime(&mut self, atime: SystemTime) {
-        self.atime = atime;
-    }
-
-    pub(crate) fn update_mtime(&mut self, mtime: SystemTime) {
-        self.update_atime(mtime);
-        self.mtime = mtime;
-    }
-}
-
-#[derive(Debug)]
-pub(crate) struct FileEntry {
-    pub(crate) stat: RwLock<Stat>,
-    pub(crate) data: RwLock<Vec<u8>>,
-}
-
-impl FileEntry {
-    pub(crate) fn new(stat: Stat) -> Self {
-        Self {
-            stat: RwLock::new(stat),
-            data: RwLock::new(Vec::new()),
-        }
-    }
-}
-
-#[derive(Debug)]
-pub(crate) struct DirEntry {
-    pub(crate) stat: RwLock<Stat>,
-    pub(crate) children: RwLock<HashMap<EntryName, Entry>>,
-}
-
-impl DirEntry {
-    pub(crate) fn new(stat: Stat) -> Self {
-        Self {
-            stat: RwLock::new(stat),
-            children: RwLock::new(HashMap::new()),
-        }
-    }
-}
-
-#[derive(Debug)]
-pub(crate) enum Entry {
-    File(Arc<FileEntry>),
-    Directory(Arc<DirEntry>),
-}
-
-impl Entry {
-    pub(crate) fn stat(&self) -> &RwLock<Stat> {
-        match self {
-            Entry::File(file) => &file.stat,
-            Entry::Directory(dir) => &dir.stat,
+            node: match kind {
+                EntryKind::File => Node::File(Data::default()),
+                EntryKind::Directory => Node::Directory(RwLock::default()),
+            },
+            stat: RwLock::new(Stat {
+                attributes: attributes & SUPPORTED_ATTRIBUTES,
+                created: now,
+                accessed: now,
+                written: now,
+                security,
+                parent,
+                streams: HashMap::new(),
+            }),
+            open_handles: AtomicU32::new(0),
         }
     }
 
     pub(crate) fn is_dir(&self) -> bool {
-        match self {
-            Entry::File(_) => false,
-            Entry::Directory(_) => true,
+        matches!(self.node, Node::Directory(_))
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.open_handles.load(Ordering::Acquire) != 0
+    }
+
+    pub(crate) fn children(&self) -> OperationResult<&RwLock<Children>> {
+        match &self.node {
+            Node::Directory(children) => Ok(children),
+            Node::File(_) => Err(NtStatus::NOT_A_DIRECTORY),
+        }
+    }
+
+    /// Return the size of the normal content.
+    pub(crate) fn size(&self) -> u64 {
+        match &self.node {
+            Node::File(data) => data.read().unwrap().len() as u64,
+            Node::Directory(_) => 0,
+        }
+    }
+
+    /// Return the attributes for Windows.
+    pub(crate) fn attributes(&self, stat: &Stat) -> FileAttributes {
+        if self.is_dir() {
+            stat.attributes | FileAttributes::DIRECTORY
+        } else if stat.attributes.is_empty() {
+            FileAttributes::NORMAL
+        } else {
+            stat.attributes
         }
     }
 }
 
-impl PartialEq for Entry {
-    fn eq(&self, other: &Self) -> bool {
-        match self {
-            Entry::File(file) => {
-                if let Entry::File(other_file) = other {
-                    Arc::ptr_eq(file, other_file)
-                } else {
-                    false
-                }
-            }
-            Entry::Directory(dir) => {
-                if let Entry::Directory(other_dir) = other {
-                    Arc::ptr_eq(dir, other_dir)
-                } else {
-                    false
-                }
-            }
-        }
-    }
-}
-
-impl Eq for Entry {}
-
-impl Clone for Entry {
-    fn clone(&self) -> Self {
-        match self {
-            Entry::File(file) => Entry::File(Arc::clone(file)),
-            Entry::Directory(dir) => Entry::Directory(Arc::clone(dir)),
-        }
-    }
-}
-
+/// Whether later operations of an open file change a time by themselves.
 #[derive(Debug)]
-pub(crate) struct EntryHandle {
-    pub(crate) entry: Entry,
-    pub(crate) alt_stream: RwLock<Option<Arc<RwLock<AltStream>>>>,
-    pub(crate) delete_pending: bool,
-    pub(crate) mtime_delayed: Mutex<Option<SystemTime>>,
-    pub(crate) atime_delayed: Mutex<Option<SystemTime>>,
-    pub(crate) ctime_enabled: AtomicBool,
-    pub(crate) mtime_enabled: AtomicBool,
-    pub(crate) atime_enabled: AtomicBool,
+pub(crate) struct AutomaticTimes {
+    pub(crate) accessed: bool,
+    pub(crate) written: bool,
 }
 
-impl EntryHandle {
-    pub(crate) fn new(
-        entry: Entry,
-        alt_stream: Option<Arc<RwLock<AltStream>>>,
-        delete_pending: bool,
-    ) -> Self {
-        entry.stat().write().unwrap().handle_count += 1;
-        if let Some(s) = &alt_stream {
-            s.write().unwrap().handle_count += 1;
-        }
+/// The state of an open file.
+#[derive(Debug)]
+pub(crate) struct Handle {
+    pub(crate) entry: Arc<Entry>,
+    /// The open stream. `None` stands for the normal content or a directory.
+    pub(crate) stream: RwLock<Option<Data>>,
+    pub(crate) automatic: Mutex<AutomaticTimes>,
+}
+
+impl Handle {
+    pub(crate) fn new(entry: Arc<Entry>, stream: Option<Data>) -> Self {
+        entry.open_handles.fetch_add(1, Ordering::AcqRel);
         Self {
             entry,
-            alt_stream: RwLock::new(alt_stream),
-            delete_pending,
-            mtime_delayed: Mutex::new(None),
-            atime_delayed: Mutex::new(None),
-            ctime_enabled: AtomicBool::new(true),
-            mtime_enabled: AtomicBool::new(true),
-            atime_enabled: AtomicBool::new(true),
+            stream: RwLock::new(stream),
+            automatic: Mutex::new(AutomaticTimes {
+                accessed: true,
+                written: true,
+            }),
         }
     }
 
-    pub(crate) fn is_dir(&self) -> bool {
-        if self.alt_stream.read().unwrap().is_some() {
-            false
-        } else {
-            self.entry.is_dir()
+    pub(crate) fn has_stream(&self) -> bool {
+        self.stream.read().unwrap().is_some()
+    }
+
+    /// Return the content that the handle reads and writes.
+    pub(crate) fn data(&self) -> OperationResult<Data> {
+        if let Some(stream) = &*self.stream.read().unwrap() {
+            return Ok(Arc::clone(stream));
+        }
+        match &self.entry.node {
+            Node::File(data) => Ok(Arc::clone(data)),
+            Node::Directory(_) => Err(NtStatus::INVALID_DEVICE_REQUEST),
         }
     }
 
-    pub(crate) fn update_atime(&self, stat: &mut Stat, atime: SystemTime) {
-        if self.atime_enabled.load(Ordering::Relaxed) {
-            stat.atime = atime;
+    /// Record an access through the handle.
+    pub(crate) fn update_accessed(&self) {
+        if self.automatic.lock().unwrap().accessed {
+            self.entry.stat.write().unwrap().accessed = SystemTime::now();
         }
     }
 
-    pub(crate) fn update_mtime(&self, stat: &mut Stat, mtime: SystemTime) {
-        self.update_atime(stat, mtime);
-        if self.mtime_enabled.load(Ordering::Relaxed) {
-            stat.mtime = mtime;
+    /// Record a write through the handle.
+    pub(crate) fn update_written(&self) {
+        let now = SystemTime::now();
+        let automatic = self.automatic.lock().unwrap();
+        let mut stat = self.entry.stat.write().unwrap();
+        stat.attributes |= FileAttributes::ARCHIVE;
+        if automatic.accessed {
+            stat.accessed = now;
+        }
+        if automatic.written {
+            stat.written = now;
+        }
+    }
+
+    /// Change one time as Windows asks.
+    pub(crate) fn change_time(
+        operation: FileTimeOperation,
+        time: &mut SystemTime,
+        automatic: &mut bool,
+    ) {
+        match operation {
+            FileTimeOperation::SetTime(new) => {
+                *time = new;
+                // A later operation must not replace the time.
+                *automatic = false;
+            }
+            FileTimeOperation::DontChange => {}
+            FileTimeOperation::DisableUpdate => *automatic = false,
+            FileTimeOperation::ResumeUpdate => *automatic = true,
         }
     }
 }
 
-impl Drop for EntryHandle {
+impl Drop for Handle {
     fn drop(&mut self) {
-        // The read lock on stat will be released before locking parent. This avoids possible deadlocks with
-        // create_file.
-        let parent = self.entry.stat().read().unwrap().parent.upgrade();
-        // Lock parent before checking. This avoids racing with create_file.
-        let parent_children = parent.as_ref().map(|p| p.children.write().unwrap());
-        let mut stat = self.entry.stat().write().unwrap();
-        if self.delete_pending && self.alt_stream.read().unwrap().is_none() {
-            stat.delete_pending = true;
-        }
-        stat.handle_count -= 1;
-        if stat.delete_pending && stat.handle_count == 0 {
-            // The result of upgrade() can be safely unwrapped here because the root directory is the only case when the
-            // reference can be null, which has been handled in delete_directory.
-            parent
-                .as_ref()
-                .unwrap()
-                .stat
-                .write()
-                .unwrap()
-                .update_mtime(SystemTime::now());
-            let mut parent_children = parent_children.unwrap();
-            let key = parent_children
-                .iter()
-                .find_map(|(k, v)| if &self.entry == v { Some(k) } else { None })
-                .unwrap()
-                .clone();
-            parent_children
-                .remove(Borrow::<EntryNameRef>::borrow(&key))
-                .unwrap();
-        }
-        let alt_stream = self.alt_stream.read().unwrap();
-        if let Some(stream) = alt_stream.as_ref() {
-            stat.mtime = SystemTime::now();
-            let mut stream_locked = stream.write().unwrap();
-            if self.delete_pending {
-                stream_locked.delete_pending = true;
-            }
-            stream_locked.handle_count -= 1;
-            if stream_locked.delete_pending && stream_locked.handle_count == 0 {
-                let key = stat
-                    .alt_streams
-                    .iter()
-                    .find_map(|(k, v)| {
-                        if Arc::ptr_eq(stream, v) {
-                            Some(k)
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap()
-                    .clone();
-                stat.alt_streams
-                    .remove(Borrow::<EntryNameRef>::borrow(&key))
-                    .unwrap();
-                self.update_atime(&mut stat, SystemTime::now());
-            }
-        }
+        self.entry.open_handles.fetch_sub(1, Ordering::AcqRel);
     }
 }

@@ -1,14 +1,14 @@
 //! Tests of the volume and of the list of mount points.
 
-use std::sync::mpsc;
+use std::{sync::mpsc, thread};
 
-use dokan::{DeviceType, FileSystemMountError, FileSystemMounter, MountOptions, list_mount_points};
+use dokan::{DeviceType, MountError, MountOptions, RequestError, mount_points, unmount};
 use windows_sys::Win32::System::SystemServices::{
     FILE_CASE_PRESERVED_NAMES, FILE_CASE_SENSITIVE_SEARCH, FILE_NAMED_STREAMS, FILE_UNICODE_ON_DISK,
 };
 
 use crate::{
-    handler::TestHandler,
+    handler::{HandlerSignal, TestHandler},
     harness::{MOUNT_POINT, has_driver, with_test_drive},
     win32::{self, Volume, wide},
 };
@@ -62,16 +62,15 @@ fn is_volume_device(name: &str) -> bool {
 #[test]
 fn can_list_mount_points_for_mounted_filesystem() {
     with_test_drive(|_| {
-        let mount_points = list_mount_points(false).unwrap();
-        let info = mount_points
-            .iter()
-            .find(|info| info.mount_point == Some(wide("\\DosDevices\\Z:").as_ref()))
+        let info = mount_points()
+            .into_iter()
+            .find(|info| info.mount_point == Some(wide("\\DosDevices\\Z:")))
             .expect("the list holds the test drive");
         assert_eq!(info.device_type, DeviceType::Disk);
         assert_eq!(info.unc_name, None);
         let device = info.device_name.to_string_lossy();
         assert!(is_volume_device(&device), "{device}");
-        assert_eq!(info.session_id, win32::current_session().unwrap());
+        assert_eq!(info.session_id, win32::current_session().ok());
     });
 }
 
@@ -80,8 +79,34 @@ fn invalid_mount_point_fails() {
     if !has_driver() {
         return;
     }
-    let (tx, _rx) = mpsc::sync_channel(1);
-    let result =
-        FileSystemMounter::new(TestHandler::new(tx), wide("0"), MountOptions::default()).mount();
-    assert!(matches!(result, Err(FileSystemMountError::Mount)));
+    let (sender, _signals) = mpsc::sync_channel(1);
+    let result = MountOptions::new().mount(TestHandler::new(sender), wide("0"));
+    assert_eq!(result.unwrap_err(), MountError::Mount);
+}
+
+#[test]
+fn a_volume_serves_until_an_unmount() {
+    if !has_driver() {
+        return;
+    }
+    let (sender, signals) = mpsc::sync_channel(16);
+    let volume = MountOptions::new()
+        .mount(TestHandler::new(sender), wide("Y:\\"))
+        .unwrap();
+    let handle = volume.handle();
+    let server = thread::spawn(move || volume.wait());
+    assert!(handle.is_mounted());
+    unmount(wide("Y:\\")).unwrap();
+    server.join().unwrap();
+    assert_eq!(
+        handle.notify_updated(wide("\\file")),
+        Err(RequestError::NotMounted)
+    );
+    // The handle keeps the handler, and with it the sender.
+    drop(handle);
+    assert!(
+        signals
+            .iter()
+            .any(|signal| signal == HandlerSignal::Unmounted)
+    );
 }

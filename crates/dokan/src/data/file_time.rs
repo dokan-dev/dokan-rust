@@ -1,19 +1,47 @@
+//! The conversion between `SystemTime` and `FILETIME`.
+
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dokan_sys::FILETIME;
 
-use crate::to_file_time::FILETIME_OFFSET;
+/// The time from 1601-01-01, the epoch of `FILETIME`, to the Unix epoch.
+const FILETIME_OFFSET: Duration = Duration::from_secs(11_644_473_600);
 
-/// Operation to perform on a file's corresponding time information.
+/// Return the low and the high half of a number.
+pub(super) const fn split(value: u64) -> (u32, u32) {
+    let bytes = value.to_le_bytes();
+    (
+        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+        u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+    )
+}
+
+/// Convert a time to units of 100 nanoseconds since 1601.
+///
+/// A time before 1601 becomes zero.
+pub(super) fn to_filetime(time: SystemTime) -> FILETIME {
+    let ticks = time
+        .duration_since(UNIX_EPOCH - FILETIME_OFFSET)
+        .map_or(0, |duration| duration.as_nanos() / 100);
+    let (low, high) = split(u64::try_from(ticks).unwrap_or(u64::MAX));
+    FILETIME {
+        dwLowDateTime: low,
+        dwHighDateTime: high,
+    }
+}
+
+/// What to do with one time of a file.
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub enum FileTimeOperation {
-    /// Set corresponding time information of the file.
+    /// Set this time.
     SetTime(SystemTime),
-    /// Don't change corresponding time information of the file.
+    /// Do not change the time.
     DontChange,
-    /// Disable update of corresponding time information caused by further operations on the file handle.
+    /// Do not change the time, and do not update it for later operations of
+    /// this open file.
     DisableUpdate,
-    /// Resume update of corresponding time information caused by further operations on the file handle.
+    /// Do not change the time, and again update it for later operations of this
+    /// open file.
     ResumeUpdate,
 }
 
@@ -42,14 +70,18 @@ impl FileTimeOperation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::to_file_time::split_u64;
 
     fn from_ticks(ticks: u64) -> Option<FileTimeOperation> {
-        let (low, high) = split_u64(ticks);
+        let (low, high) = split(ticks);
         FileTimeOperation::from_raw(Some(&FILETIME {
             dwLowDateTime: low,
             dwHighDateTime: high,
         }))
+    }
+
+    fn ticks(time: SystemTime) -> u64 {
+        let time = to_filetime(time);
+        u64::from(time.dwLowDateTime) | (u64::from(time.dwHighDateTime) << 32)
     }
 
     #[test]
@@ -80,5 +112,27 @@ mod tests {
     #[test]
     fn a_time_out_of_range_is_none() {
         assert_eq!(from_ticks(1 << 63), None);
+    }
+
+    #[test]
+    fn a_time_becomes_ticks() {
+        let epoch = UNIX_EPOCH - FILETIME_OFFSET;
+        for (time, expected) in [
+            (epoch, 0),
+            (epoch + Duration::from_nanos(99), 0),
+            (epoch + Duration::from_nanos(100), 1),
+            (UNIX_EPOCH, FILETIME_OFFSET.as_secs() * 10_000_000),
+        ] {
+            assert_eq!(ticks(time), expected);
+        }
+        if let Some(earlier) = epoch.checked_sub(Duration::from_secs(1)) {
+            assert_eq!(ticks(earlier), 0);
+        }
+    }
+
+    #[test]
+    fn a_split_keeps_both_halves() {
+        assert_eq!(split(0xFEDC_BA98_7654_3210), (0x7654_3210, 0xFEDC_BA98));
+        assert_eq!(split(u64::MAX), (u32::MAX, u32::MAX));
     }
 }

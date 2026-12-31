@@ -1,22 +1,23 @@
 use widestring::{U16CStr, U16CString, U16Str, U16String};
 
-/// Borrowed text that is encoded as UTF-16 only when Dokany needs it.
+/// Borrowed text in UTF-8 or UTF-16.
 ///
-/// Accepting both UTF-8 and UTF-16 lets filesystem implementations pass names
-/// in their native representation without first allocating a
-/// [`U16CString`]. Embedded nulls are rejected when the value is copied into a
-/// null-terminated Windows buffer.
+/// A handler passes a name in the form that it has. This crate encodes the name
+/// directly into the buffer of Dokany. The text must not hold a NUL.
+///
+/// The type converts from `&str`, `&String` and the borrowed types of
+/// [`widestring`].
 #[derive(Debug, Clone, Copy)]
 pub enum WideStringRef<'a> {
-    /// A Rust UTF-8 string.
+    /// Text in UTF-8.
     Utf8(&'a str),
-    /// A potentially non-null-terminated UTF-16 string.
+    /// Text in UTF-16. It can hold unpaired surrogates, as names of Windows can.
     Utf16(&'a U16Str),
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(crate) enum WideStringCopyError {
-    EmbeddedNull,
+    EmbeddedNul,
     TooLong,
 }
 
@@ -77,7 +78,7 @@ impl<'a> From<&'a U16CString> for WideStringRef<'a> {
 
 fn copy_utf8_exact(value: &str, destination: &mut [u16]) -> Result<(), WideStringCopyError> {
     if value.contains('\0') {
-        return Err(WideStringCopyError::EmbeddedNull);
+        return Err(WideStringCopyError::EmbeddedNul);
     }
     let mut written = 0;
     for character in value.chars() {
@@ -100,7 +101,7 @@ fn copy_utf8_exact(value: &str, destination: &mut [u16]) -> Result<(), WideStrin
 fn copy_utf16_exact(value: &U16Str, destination: &mut [u16]) -> Result<(), WideStringCopyError> {
     let source = value.as_slice();
     if source.contains(&0) {
-        return Err(WideStringCopyError::EmbeddedNull);
+        return Err(WideStringCopyError::EmbeddedNul);
     }
     if source.len() >= destination.len() {
         return Err(WideStringCopyError::TooLong);
@@ -112,7 +113,7 @@ fn copy_utf16_exact(value: &U16Str, destination: &mut [u16]) -> Result<(), WideS
 
 fn copy_utf8_truncated(value: &str, destination: &mut [u16]) -> Result<(), WideStringCopyError> {
     if value.contains('\0') {
-        return Err(WideStringCopyError::EmbeddedNull);
+        return Err(WideStringCopyError::EmbeddedNul);
     }
     let capacity = destination.len() - 1;
     let mut written = 0;
@@ -136,7 +137,7 @@ fn copy_utf16_truncated(
 ) -> Result<(), WideStringCopyError> {
     let source = value.as_slice();
     if source.contains(&0) {
-        return Err(WideStringCopyError::EmbeddedNull);
+        return Err(WideStringCopyError::EmbeddedNul);
     }
     let count = source.len().min(destination.len() - 1);
     destination[..count].copy_from_slice(&source[..count]);
@@ -169,7 +170,7 @@ mod tests {
         );
         assert_eq!(
             WideStringRef::from("a\0b").copy_exact(&mut output),
-            Err(WideStringCopyError::EmbeddedNull)
+            Err(WideStringCopyError::EmbeddedNul)
         );
     }
 

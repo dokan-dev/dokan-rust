@@ -14,8 +14,8 @@ use widestring::{U16CStr, u16cstr};
 
 use super::Callbacks;
 use crate::{
-    CreateFileInfo, CreateFileRequest, FileSystemHandler, FileTimeOperation, OperationInfo,
-    OperationResult, status,
+    CreateFileRequest, CreatedFile, EntryKind, FileSystemHandler, FileTimeOperation, NtStatus,
+    OpenFile, OperationResult, WritePosition,
 };
 
 const PATH: &U16CStr = u16cstr!("\\file");
@@ -24,6 +24,7 @@ const PATH: &U16CStr = u16cstr!("\\file");
 #[derive(Default)]
 struct Recorder {
     replaced: Mutex<Vec<bool>>,
+    written: Mutex<Vec<WritePosition>>,
     dropped: Arc<AtomicUsize>,
 }
 
@@ -41,51 +42,65 @@ impl FileSystemHandler for Recorder {
 
     fn create_file(
         &self,
-        _request: &CreateFileRequest<'_, Self>,
-    ) -> OperationResult<CreateFileInfo<Context>> {
-        Ok(CreateFileInfo {
-            context: Context(Arc::clone(&self.dropped)),
-            is_dir: false,
-            new_file_created: false,
-        })
+        _request: &CreateFileRequest<'_>,
+    ) -> OperationResult<CreatedFile<Context>> {
+        let context = Context(Arc::clone(&self.dropped));
+        Ok(CreatedFile::existing(context, EntryKind::File))
     }
 
-    fn close_file(&self, _path: &U16CStr, _info: &OperationInfo<'_, Self>, _context: &Context) {
+    fn close_file(&self, _file: &OpenFile<'_, Context>) {
         panic!("test close panic");
     }
 
     fn read_file(
         &self,
-        _path: &U16CStr,
+        _file: &OpenFile<'_, Context>,
         offset: u64,
         buffer: &mut [u8],
-        _info: &OperationInfo<'_, Self>,
-        _context: &Context,
-    ) -> OperationResult<u32> {
+    ) -> OperationResult<usize> {
         assert!(buffer.iter().all(|byte| *byte == 0));
         // The offset selects the count, which can be larger than the buffer.
-        u32::try_from(offset).map_err(|_| status::INVALID_PARAMETER)
+        Ok(usize::try_from(offset).expect("the tests use small offsets"))
+    }
+
+    fn write_file(
+        &self,
+        _file: &OpenFile<'_, Context>,
+        position: WritePosition,
+        data: &[u8],
+    ) -> OperationResult<usize> {
+        self.written.lock().unwrap().push(position);
+        Ok(data.len())
     }
 
     fn set_file_time(
         &self,
-        _path: &U16CStr,
-        _creation: FileTimeOperation,
-        _last_access: FileTimeOperation,
-        _last_write: FileTimeOperation,
-        _info: &OperationInfo<'_, Self>,
-        _context: &Context,
+        _file: &OpenFile<'_, Context>,
+        _creation_time: FileTimeOperation,
+        _last_access_time: FileTimeOperation,
+        _last_write_time: FileTimeOperation,
     ) -> OperationResult<()> {
         Ok(())
     }
 
+    fn set_delete_pending(
+        &self,
+        file: &OpenFile<'_, Context>,
+        delete: bool,
+    ) -> OperationResult<()> {
+        assert_eq!(file.info().delete_pending(), delete);
+        if delete {
+            Err(NtStatus::CANNOT_DELETE)
+        } else {
+            Ok(())
+        }
+    }
+
     fn move_file(
         &self,
-        _path: &U16CStr,
+        _file: &OpenFile<'_, Context>,
         _new_path: &U16CStr,
         replace_if_existing: bool,
-        _info: &OperationInfo<'_, Self>,
-        _context: &Context,
     ) -> OperationResult<()> {
         self.replaced.lock().unwrap().push(replace_if_existing);
         Ok(())
@@ -94,14 +109,15 @@ impl FileSystemHandler for Recorder {
 
 /// The records that Dokany owns during a call.
 struct Native {
-    handler: Box<Recorder>,
+    handler: Arc<Recorder>,
     options: Box<DOKAN_OPTIONS>,
     info: DOKAN_FILE_INFO,
 }
 
+#[expect(unsafe_code, reason = "the tests call the C functions")]
 impl Native {
     fn new() -> Self {
-        let handler = Box::<Recorder>::default();
+        let handler = Arc::<Recorder>::default();
         // SAFETY: Both records hold only integers, arrays and raw pointers, so
         // zero bytes are valid.
         let (mut options, info) = unsafe {
@@ -110,7 +126,7 @@ impl Native {
                 MaybeUninit::<DOKAN_FILE_INFO>::zeroed().assume_init(),
             )
         };
-        options.GlobalContext = ptr::from_ref(&*handler).expose_provenance() as u64;
+        options.GlobalContext = Arc::as_ptr(&handler) as u64;
         Self {
             handler,
             options,
@@ -180,6 +196,32 @@ impl Native {
         (status, read)
     }
 
+    fn write(&mut self, offset: i64) -> i32 {
+        let mut written = 0;
+        // SAFETY: As for `close`. The length is that of the data.
+        unsafe {
+            Callbacks::<Recorder>::write_file(
+                PATH.as_ptr(),
+                b"data".as_ptr().cast(),
+                4,
+                &raw mut written,
+                offset,
+                self.info(),
+            )
+        }
+    }
+
+    /// Request a removal through both functions of Dokany.
+    fn delete(&mut self) -> [i32; 2] {
+        // SAFETY: As for `close`.
+        unsafe {
+            [
+                Callbacks::<Recorder>::delete_file(PATH.as_ptr(), self.info()),
+                Callbacks::<Recorder>::delete_directory(PATH.as_ptr(), self.info()),
+            ]
+        }
+    }
+
     fn set_creation_time(&mut self, time: FILETIME) -> i32 {
         // SAFETY: As for `close`. Null means that a time does not change.
         unsafe {
@@ -197,10 +239,10 @@ impl Native {
 #[test]
 fn a_rename_replaces_for_each_nonzero_flag() {
     let mut native = Native::new();
-    assert_eq!(native.create(1), status::SUCCESS.into_raw());
+    assert_eq!(native.create(1), NtStatus::SUCCESS.into_raw());
     // 3 is FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS.
     for flag in [0, 1, 3, -1] {
-        assert_eq!(native.rename(flag), status::SUCCESS.into_raw());
+        assert_eq!(native.rename(flag), NtStatus::SUCCESS.into_raw());
     }
     assert_eq!(
         *native.handler.replaced.lock().unwrap(),
@@ -213,26 +255,26 @@ fn a_rename_replaces_for_each_nonzero_flag() {
 fn a_context_is_dropped_once_also_after_a_panic() {
     let mut native = Native::new();
     let dropped = Arc::clone(&native.handler.dropped);
-    assert_eq!(native.create(1), status::SUCCESS.into_raw());
+    assert_eq!(native.create(1), NtStatus::SUCCESS.into_raw());
     // A second create on the same file object replaces the context.
-    assert_eq!(native.create(1), status::SUCCESS.into_raw());
+    assert_eq!(native.create(1), NtStatus::SUCCESS.into_raw());
     assert_eq!(dropped.load(Ordering::Relaxed), 1);
     native.close();
     assert_eq!(dropped.load(Ordering::Relaxed), 2);
     native.close();
     assert_eq!(dropped.load(Ordering::Relaxed), 2);
-    assert_eq!(native.rename(1), status::INVALID_HANDLE.into_raw());
+    assert_eq!(native.rename(1), NtStatus::INVALID_HANDLE.into_raw());
 }
 
 #[test]
 fn an_open_reports_an_existing_file_for_each_disposition_that_can_create() {
     for (disposition, expected) in [
-        (0, status::OBJECT_NAME_COLLISION),
-        (1, status::SUCCESS),
-        (3, status::OBJECT_NAME_COLLISION),
-        (4, status::SUCCESS),
-        (5, status::OBJECT_NAME_COLLISION),
-        (6, status::INVALID_PARAMETER),
+        (0, NtStatus::OBJECT_NAME_COLLISION),
+        (1, NtStatus::SUCCESS),
+        (3, NtStatus::OBJECT_NAME_COLLISION),
+        (4, NtStatus::SUCCESS),
+        (5, NtStatus::OBJECT_NAME_COLLISION),
+        (6, NtStatus::INVALID_PARAMETER),
     ] {
         let mut native = Native::new();
         assert_eq!(
@@ -247,20 +289,20 @@ fn an_open_reports_an_existing_file_for_each_disposition_that_can_create() {
 #[test]
 fn a_read_gets_zeros_and_cannot_report_more_than_the_buffer() {
     let mut native = Native::new();
-    assert_eq!(native.create(1), status::SUCCESS.into_raw());
-    assert_eq!(native.read(16), (status::SUCCESS.into_raw(), 16));
-    assert_eq!(native.read(17), (status::INVALID_PARAMETER.into_raw(), 0));
-    assert_eq!(native.read(-1), (status::INVALID_PARAMETER.into_raw(), 0));
+    assert_eq!(native.create(1), NtStatus::SUCCESS.into_raw());
+    assert_eq!(native.read(16), (NtStatus::SUCCESS.into_raw(), 16));
+    assert_eq!(native.read(17), (NtStatus::INTERNAL_ERROR.into_raw(), 0));
+    assert_eq!(native.read(-1), (NtStatus::INVALID_PARAMETER.into_raw(), 0));
     native.close();
 }
 
 #[test]
 fn a_time_outside_the_range_is_an_invalid_parameter() {
     let mut native = Native::new();
-    assert_eq!(native.create(1), status::SUCCESS.into_raw());
+    assert_eq!(native.create(1), NtStatus::SUCCESS.into_raw());
     for (high, expected) in [
-        (0x01D0_0000, status::SUCCESS),
-        (0x8000_0000, status::INVALID_PARAMETER),
+        (0x01D0_0000, NtStatus::SUCCESS),
+        (0x8000_0000, NtStatus::INVALID_PARAMETER),
     ] {
         let time = FILETIME {
             dwLowDateTime: 5,
@@ -268,5 +310,30 @@ fn a_time_outside_the_range_is_an_invalid_parameter() {
         };
         assert_eq!(native.set_creation_time(time), expected.into_raw());
     }
+    native.close();
+}
+
+#[test]
+fn a_write_states_its_position() {
+    let mut native = Native::new();
+    assert_eq!(native.create(1), NtStatus::SUCCESS.into_raw());
+    assert_eq!(native.write(7), NtStatus::SUCCESS.into_raw());
+    assert_eq!(native.write(-1), NtStatus::INVALID_PARAMETER.into_raw());
+    native.info.WriteToEndOfFile = 1;
+    assert_eq!(native.write(-1), NtStatus::SUCCESS.into_raw());
+    assert_eq!(
+        *native.handler.written.lock().unwrap(),
+        [WritePosition::At(7), WritePosition::End]
+    );
+    native.close();
+}
+
+#[test]
+fn a_removal_can_be_requested_and_canceled() {
+    let mut native = Native::new();
+    assert_eq!(native.create(1), NtStatus::SUCCESS.into_raw());
+    assert_eq!(native.delete(), [NtStatus::SUCCESS.into_raw(); 2]);
+    native.info.DeletePending = 1;
+    assert_eq!(native.delete(), [NtStatus::CANNOT_DELETE.into_raw(); 2]);
     native.close();
 }

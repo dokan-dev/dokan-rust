@@ -1,89 +1,11 @@
-use std::{error::Error, ffi::c_void, fmt, ptr::NonNull};
+//! Flags and enumerations of the Windows I/O manager.
 
 use bitflags::bitflags;
-use dokan_sys::DOKAN_IO_SECURITY_CONTEXT;
-
-/// Native NT status returned to Dokany.
-///
-/// This crate-owned transparent wrapper keeps the public API independent from
-/// `windows`, `windows-sys`, and `winapi`. Use [`from_raw`](Self::from_raw) and
-/// [`into_raw`](Self::into_raw) when interoperating with any C-style binding.
-#[repr(transparent)]
-#[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub struct NtStatus(i32);
-
-impl NtStatus {
-    /// Creates a status from its native signed 32-bit representation.
-    #[must_use]
-    pub const fn from_raw(value: i32) -> Self {
-        Self(value)
-    }
-
-    /// Returns the native signed 32-bit representation.
-    #[must_use]
-    pub const fn into_raw(self) -> i32 {
-        self.0
-    }
-
-    /// Whether the status represents success according to NT semantics.
-    #[must_use]
-    pub const fn is_success(self) -> bool {
-        self.0 >= 0
-    }
-}
-
-impl From<i32> for NtStatus {
-    fn from(value: i32) -> Self {
-        Self::from_raw(value)
-    }
-}
-
-impl From<NtStatus> for i32 {
-    fn from(value: NtStatus) -> Self {
-        value.into_raw()
-    }
-}
-
-#[cfg(feature = "windows-interop")]
-impl From<windows::Win32::Foundation::NTSTATUS> for NtStatus {
-    fn from(value: windows::Win32::Foundation::NTSTATUS) -> Self {
-        Self::from_raw(value.0)
-    }
-}
-
-#[cfg(feature = "windows-interop")]
-impl From<NtStatus> for windows::Win32::Foundation::NTSTATUS {
-    fn from(value: NtStatus) -> Self {
-        Self(value.into_raw())
-    }
-}
-
-impl fmt::Debug for NtStatus {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let bits = u32::from_ne_bytes(self.0.to_ne_bytes());
-        write!(f, "NtStatus(0x{bits:08X})")
-    }
-}
-
-impl fmt::Display for NtStatus {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let bits = u32::from_ne_bytes(self.0.to_ne_bytes());
-        write!(f, "NT status 0x{bits:08X}")
-    }
-}
-
-impl Error for NtStatus {}
-
-/// Raw Windows access-mask value.
-///
-/// Use [`AccessRights`] when inspecting the standard file access rights. The
-/// raw value is retained because file systems may define additional bits.
-pub type AccessMask = u32;
 
 bitflags! {
     /// Standard and file-specific access rights requested by Windows.
     #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
-    pub struct AccessRights: AccessMask {
+    pub struct AccessRights: u32 {
         /// Read file data.
         const READ_DATA = 0x0000_0001;
         /// List the entries in a directory.
@@ -323,6 +245,7 @@ pub enum CreateDisposition {
     OverwriteIf = 5,
 }
 
+/// Convert the value of the kernel. The error is an unknown value.
 impl TryFrom<u32> for CreateDisposition {
     type Error = u32;
 
@@ -339,132 +262,34 @@ impl TryFrom<u32> for CreateDisposition {
     }
 }
 
-bitflags! {
-    /// Parts of a Windows security descriptor requested by an operation.
-    #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
-    pub struct SecurityInformation: u32 {
-        /// Owner information.
-        const OWNER = 0x0000_0001;
-        /// Primary group information.
-        const GROUP = 0x0000_0002;
-        /// Discretionary access control list.
-        const DACL = 0x0000_0004;
-        /// System access control list.
-        const SACL = 0x0000_0008;
-        /// Mandatory integrity label.
-        const LABEL = 0x0000_0010;
-        /// Resource attributes.
-        const ATTRIBUTE = 0x0000_0020;
-        /// Central access-policy identifier.
-        const SCOPE = 0x0000_0040;
-        /// Process trust label.
-        const PROCESS_TRUST_LABEL = 0x0000_0080;
-        /// Retrieve the descriptor for backup purposes.
-        const BACKUP = 0x0001_0000;
-        /// Mark the discretionary ACL as protected.
-        const PROTECTED_DACL = 0x8000_0000;
-        /// Mark the system ACL as protected.
-        const PROTECTED_SACL = 0x4000_0000;
-        /// Allow the discretionary ACL to inherit from its parent.
-        const UNPROTECTED_DACL = 0x2000_0000;
-        /// Allow the system ACL to inherit from its parent.
-        const UNPROTECTED_SACL = 0x1000_0000;
-    }
+/// Whether an object is a file or a directory.
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
+pub enum EntryKind {
+    /// A file with data.
+    File,
+    /// A directory.
+    Directory,
 }
 
-/// Borrowed security descriptor supplied as part of an open request.
-#[derive(Copy, Clone)]
-pub struct SecurityDescriptorRef<'a> {
-    ptr: NonNull<c_void>,
-    _marker: std::marker::PhantomData<&'a c_void>,
-}
-
-impl fmt::Debug for SecurityDescriptorRef<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("SecurityDescriptorRef")
-            .field(&self.ptr)
-            .finish()
-    }
-}
-
-impl SecurityDescriptorRef<'_> {
-    /// Exposes the descriptor for interoperability with Windows security APIs.
+impl EntryKind {
+    /// Return whether the object is a directory.
     #[must_use]
-    pub const fn as_ptr(self) -> *const c_void {
-        self.ptr.as_ptr()
-    }
-}
-
-/// Safe view over the security information accompanying an open request.
-#[derive(Debug, Copy, Clone)]
-pub struct SecurityContext<'a> {
-    raw: &'a DOKAN_IO_SECURITY_CONTEXT,
-}
-
-impl<'a> SecurityContext<'a> {
-    pub(crate) const fn new(raw: &'a DOKAN_IO_SECURITY_CONTEXT) -> Self {
-        Self { raw }
-    }
-
-    /// Returns the access rights requested by the caller.
-    #[must_use]
-    pub const fn desired_access(self) -> AccessRights {
-        AccessRights::from_bits_retain(self.raw.DesiredAccess)
-    }
-
-    /// Returns the security descriptor supplied with the request, if present.
-    #[must_use]
-    pub fn security_descriptor(self) -> Option<SecurityDescriptorRef<'a>> {
-        NonNull::new(self.raw.AccessState.SecurityDescriptor).map(|ptr| SecurityDescriptorRef {
-            ptr: ptr.cast(),
-            _marker: std::marker::PhantomData,
-        })
+    pub const fn is_dir(self) -> bool {
+        matches!(self, Self::Directory)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CreateDisposition, NtStatus};
+    use super::CreateDisposition;
 
     #[test]
-    fn nt_status_preserves_raw_bits_and_semantics() {
-        let success = NtStatus::from_raw(0);
-        let failure = NtStatus::from_raw(i32::from_ne_bytes(0xC000_0022_u32.to_ne_bytes()));
-
-        assert!(success.is_success());
-        assert!(!failure.is_success());
-        assert_eq!(
-            u32::from_ne_bytes(failure.into_raw().to_ne_bytes()),
-            0xC000_0022
-        );
-        assert_eq!(format!("{failure}"), "NT status 0xC0000022");
-        assert_eq!(format!("{failure:?}"), "NtStatus(0xC0000022)");
-    }
-
-    #[test]
-    fn create_disposition_validates_native_values() {
-        let expected = [
-            CreateDisposition::Supersede,
-            CreateDisposition::Open,
-            CreateDisposition::Create,
-            CreateDisposition::OpenIf,
-            CreateDisposition::Overwrite,
-            CreateDisposition::OverwriteIf,
-        ];
-
-        for (raw, disposition) in (0_u32..).zip(expected) {
-            assert_eq!(CreateDisposition::try_from(raw), Ok(disposition));
+    fn a_disposition_keeps_its_native_value() {
+        for raw in 0..6 {
+            let disposition = CreateDisposition::try_from(raw).expect("the value is valid");
             assert_eq!(disposition as u32, raw);
         }
         assert_eq!(CreateDisposition::try_from(6), Err(6));
         assert_eq!(CreateDisposition::try_from(u32::MAX), Err(u32::MAX));
-    }
-
-    #[cfg(feature = "windows-interop")]
-    #[test]
-    fn nt_status_converts_to_projected_windows_type() {
-        let status = NtStatus::from_raw(i32::from_ne_bytes(0xC000_0022_u32.to_ne_bytes()));
-        let windows_status: windows::Win32::Foundation::NTSTATUS = status.into();
-        assert_eq!(NtStatus::from(windows_status), status);
     }
 }

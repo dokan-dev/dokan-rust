@@ -2,6 +2,7 @@
 
 use std::{fs, io::Read, io::Write};
 
+use dokan::WritePosition;
 use dokan_sys::win32::{
     FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, FILE_WRITE_THROUGH,
 };
@@ -13,7 +14,7 @@ use windows_sys::Win32::{
 use crate::{
     handler::HandlerSignal,
     harness::with_test_drive,
-    win32::{self, has_code, len_u32, open_file, open_without_access, wide},
+    win32::{self, has_code, open_file, open_without_access, wide},
 };
 
 #[test]
@@ -63,7 +64,7 @@ fn can_read_from_and_write_to_file() {
         assert_eq!(file.write(&buffer[..len]).unwrap(), len);
         assert_eq!(
             context.signal(),
-            HandlerSignal::WriteFile(i64::from(len_u32(len)), buffer[..len].to_vec())
+            HandlerSignal::WriteFile(WritePosition::At(len as u64), buffer[..len].to_vec())
         );
         file.sync_all().unwrap();
         assert_eq!(context.signal(), HandlerSignal::FlushFileBuffers);
@@ -74,7 +75,10 @@ fn can_read_from_and_write_to_file() {
 fn can_delete_file() {
     with_test_drive(|context| {
         win32::delete_file("Z:\\test_delete_file").unwrap();
-        assert_eq!(context.signal(), HandlerSignal::DeleteFile(true));
+        assert_eq!(
+            context.signal(),
+            HandlerSignal::SetDeletePending(false, true)
+        );
     });
 }
 
@@ -82,7 +86,10 @@ fn can_delete_file() {
 fn can_delete_directory() {
     with_test_drive(|context| {
         win32::remove_directory("Z:\\test_delete_directory").unwrap();
-        assert_eq!(context.signal(), HandlerSignal::DeleteDirectory(true));
+        assert_eq!(
+            context.signal(),
+            HandlerSignal::SetDeletePending(true, true)
+        );
     });
 }
 
@@ -117,7 +124,10 @@ fn can_set_end_of_file() {
     with_test_drive(|context| {
         let file = open_file("Z:\\test_set_end_of_file");
         win32::set_valid_data(&file, i64::MAX).unwrap();
-        assert_eq!(context.signal(), HandlerSignal::SetEndOfFile(i64::MAX));
+        assert_eq!(
+            context.signal(),
+            HandlerSignal::SetEndOfFile(i64::MAX as u64)
+        );
     });
 }
 
@@ -125,9 +135,13 @@ fn can_set_end_of_file() {
 fn can_set_allocation_size() {
     with_test_drive(|context| {
         let file = open_file("Z:\\test_set_allocation_size");
-        let size = 42 + (42 << 32);
-        win32::set_end_of_file(&file, size).unwrap();
-        assert_eq!(context.signal(), HandlerSignal::SetAllocationSize(size));
+        let size: u32 = 42;
+        let offset = i64::from(size) + (i64::from(size) << 32);
+        win32::set_end_of_file(&file, offset).unwrap();
+        assert_eq!(
+            context.signal(),
+            HandlerSignal::SetAllocationSize(u64::from(size) + (u64::from(size) << 32))
+        );
     });
 }
 

@@ -29,15 +29,16 @@ use widestring::U16CStr;
 
 use crate::{
     AccessRights, CreateDisposition, CreateFileRequest, CreateOptions, DirectoryFiller,
-    FileAttributes, FileSystemHandler, FileTimeOperation, OperationInfo, OperationResult,
-    SecurityContext, SecurityInformation, ShareAccess, StreamFiller,
-    status::{BUFFER_OVERFLOW, INVALID_PARAMETER, OBJECT_NAME_COLLISION},
+    FileAttributes, FileSystemHandler, FileTimeOperation, NtStatus, OpenFile, OperationInfo,
+    OperationResult, SecurityContext, SecurityInformation, ShareAccess, StreamFiller,
+    WritePosition,
 };
 
 /// The C functions for one type of handler.
-pub(crate) struct Callbacks<FSH>(PhantomData<FSH>);
+pub(crate) struct Callbacks<H>(PhantomData<H>);
 
-impl<FSH: FileSystemHandler> Callbacks<FSH> {
+#[expect(unsafe_code, reason = "Dokany calls these functions with raw pointers")]
+impl<H: FileSystemHandler> Callbacks<H> {
     /// The table for `DokanCreateFileSystem`.
     pub(crate) const TABLE: DOKAN_OPERATIONS = DOKAN_OPERATIONS {
         ZwCreateFile: Some(Self::create_file),
@@ -75,17 +76,15 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
     unsafe fn on_file(
         path: LPCWSTR,
         info: PDOKAN_FILE_INFO,
-        operation: impl FnOnce(
-            &FSH,
-            &U16CStr,
-            &OperationInfo<'_, FSH>,
-            &FSH::Context,
-        ) -> OperationResult<()>,
+        operation: impl FnOnce(&H, &OpenFile<'_, H::Context>) -> OperationResult<()>,
     ) -> NTSTATUS {
         guard::status(|| {
             // SAFETY: The caller passes the arguments of the current call.
             let (path, info) = unsafe { (U16CStr::from_ptr_str(path), OperationInfo::new(info)) };
-            operation(info.handler(), path, &info, info.context()?)
+            // SAFETY: The table of `H` is only in a mount with a handler of
+            // this type.
+            let (handler, context) = unsafe { (info.handler::<H>(), info.context()?) };
+            operation(handler, &OpenFile::new(path, context, &info))
         })
     }
 
@@ -96,12 +95,14 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
     /// `info` is an argument of the current call of Dokany.
     unsafe fn on_volume(
         info: PDOKAN_FILE_INFO,
-        operation: impl FnOnce(&FSH, &OperationInfo<'_, FSH>) -> OperationResult<()>,
+        operation: impl FnOnce(&H, &OperationInfo<'_>) -> OperationResult<()>,
     ) -> NTSTATUS {
         guard::status(|| {
             // SAFETY: The caller passes the argument of the current call.
             let info = unsafe { OperationInfo::new(info) };
-            operation(info.handler(), &info)
+            // SAFETY: The table of `H` is only in a mount with a handler of
+            // this type.
+            operation(unsafe { info.handler::<H>() }, &info)
         })
     }
 
@@ -122,14 +123,17 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
                 (
                     U16CStr::from_ptr_str(path),
                     SecurityContext::new(&*security),
-                    OperationInfo::<FSH>::new(info),
+                    OperationInfo::new(info),
                 )
             };
-            // Windows can use a file object again without a close.
-            info.drop_context();
-            let disposition =
-                CreateDisposition::try_from(disposition).map_err(|_| INVALID_PARAMETER)?;
-            let created = info.handler().create_file(&CreateFileRequest {
+            // SAFETY: The table of `H` is only in a mount with a handler of
+            // this type. Windows can use a file object again without a close.
+            unsafe { info.drop_context::<H::Context>() };
+            let disposition = CreateDisposition::try_from(disposition)
+                .map_err(|_| NtStatus::INVALID_PARAMETER)?;
+            // SAFETY: As above.
+            let handler = unsafe { info.handler::<H>() };
+            let created = handler.create_file(&CreateFileRequest {
                 path,
                 security,
                 desired_access: AccessRights::from_bits_retain(desired_access),
@@ -137,9 +141,10 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
                 share_access: ShareAccess::from_bits_retain(share_access),
                 disposition,
                 options: CreateOptions::from_bits_retain(options),
-                operation: &info,
+                info: &info,
             })?;
-            info.set_context(created.context, created.is_dir);
+            // SAFETY: As above.
+            unsafe { info.set_context(created.context, created.kind.is_dir()) };
             // Dokany takes this status as a success for these dispositions. It
             // then reports to the caller that the file existed.
             let reports_existing = matches!(
@@ -148,8 +153,8 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
                     | CreateDisposition::OverwriteIf
                     | CreateDisposition::Supersede
             );
-            if reports_existing && !created.new_file_created {
-                Err(OBJECT_NAME_COLLISION)
+            if reports_existing && !created.is_new {
+                Err(NtStatus::OBJECT_NAME_COLLISION)
             } else {
                 Ok(())
             }
@@ -160,8 +165,8 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
         // SAFETY: The arguments are those of the current call. The function
         // has no status to return.
         unsafe {
-            Self::on_file(path, info, |handler, path, info, context| {
-                handler.cleanup(path, info, context);
+            Self::on_file(path, info, |handler, file| {
+                handler.cleanup(file);
                 Ok(())
             });
         }
@@ -171,16 +176,17 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
         // SAFETY: The arguments are those of the current call. The function
         // has no status to return.
         unsafe {
-            Self::on_file(path, info, |handler, path, info, context| {
-                handler.close_file(path, info, context);
+            Self::on_file(path, info, |handler, file| {
+                handler.close_file(file);
                 Ok(())
             });
         }
         // This runs also after a panic of the handler.
         guard::status(|| {
-            // SAFETY: `info` is the argument of the current call. The
-            // references of `on_file` are gone.
-            unsafe { OperationInfo::<FSH>::new(info) }.drop_context();
+            // SAFETY: `info` is the argument of the current call, and the
+            // references of `on_file` are gone. The table of `H` is only in a
+            // mount with a handler of this type.
+            unsafe { OperationInfo::new(info).drop_context::<H::Context>() };
             Ok(())
         });
     }
@@ -193,14 +199,12 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
         offset: LONGLONG,
         info: PDOKAN_FILE_INFO,
     ) -> NTSTATUS {
-        let operation = |handler: &FSH, path: &_, info: &OperationInfo<'_, FSH>, context: &_| {
-            let offset = u64::try_from(offset).map_err(|_| INVALID_PARAMETER)?;
+        let operation = |handler: &H, file: &OpenFile<'_, H::Context>| {
+            let offset = unsigned(offset)?;
             // SAFETY: Dokany gives the buffer and its length to this call.
             let buffer = unsafe { output(buffer.cast::<u8>(), buffer_length) }?;
-            let count = handler.read_file(path, offset, buffer, info, context)?;
-            if count > buffer_length {
-                return Err(INVALID_PARAMETER);
-            }
+            let count = handler.read_file(file, offset, buffer)?;
+            let count = check_count(count, buffer_length)?;
             // SAFETY: Dokany passes a valid pointer for the count.
             unsafe { read_length.write(count) };
             Ok(())
@@ -217,13 +221,16 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
         offset: LONGLONG,
         info: PDOKAN_FILE_INFO,
     ) -> NTSTATUS {
-        let operation = |handler: &FSH, path: &_, info: &OperationInfo<'_, FSH>, context: &_| {
+        let operation = |handler: &H, file: &OpenFile<'_, H::Context>| {
             // SAFETY: Dokany gives the buffer and its length to this call.
             let buffer = unsafe { input(buffer.cast::<u8>(), buffer_length) }?;
-            let count = handler.write_file(path, offset, buffer, info, context)?;
-            if count > buffer_length {
-                return Err(INVALID_PARAMETER);
-            }
+            let position = if file.info().writes_to_end() {
+                WritePosition::End
+            } else {
+                WritePosition::At(unsigned(offset)?)
+            };
+            let count = handler.write_file(file, position, buffer)?;
+            let count = check_count(count, buffer_length)?;
             // SAFETY: Dokany passes a valid pointer for the count.
             unsafe { written_length.write(count) };
             Ok(())
@@ -237,7 +244,7 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
         info: PDOKAN_FILE_INFO,
     ) -> NTSTATUS {
         // SAFETY: The arguments are those of the current call.
-        unsafe { Self::on_file(path, info, FSH::flush_file_buffers) }
+        unsafe { Self::on_file(path, info, H::flush_file_buffers) }
     }
 
     unsafe extern "system" fn get_file_information(
@@ -245,8 +252,8 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
         buffer: LPBY_HANDLE_FILE_INFORMATION,
         info: PDOKAN_FILE_INFO,
     ) -> NTSTATUS {
-        let operation = |handler: &FSH, path: &_, info: &OperationInfo<'_, FSH>, context: &_| {
-            let file = handler.get_file_information(path, info, context)?;
+        let operation = |handler: &H, file: &OpenFile<'_, H::Context>| {
+            let file = handler.file_information(file)?;
             // SAFETY: Dokany passes a valid pointer for the record.
             unsafe { buffer.write(file.to_raw_struct()) };
             Ok(())
@@ -263,9 +270,9 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
         // SAFETY: `fill` and `info` belong to the current call, and the filler
         // does not outlive it.
         let filler = unsafe { DirectoryFiller::new(fill, info) };
-        let operation = |handler: &FSH, path: &_, info: &OperationInfo<'_, FSH>, context: &_| {
-            let mut filler = filler.ok_or(INVALID_PARAMETER)?;
-            handler.find_files(path, &mut filler, info, context)?;
+        let operation = |handler: &H, file: &OpenFile<'_, H::Context>| {
+            let mut filler = filler.ok_or(NtStatus::INVALID_PARAMETER)?;
+            handler.find_files(file, &mut filler)?;
             check_filled(filler.is_full())
         };
         // SAFETY: The arguments are those of the current call.
@@ -281,11 +288,11 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
         // SAFETY: `fill` and `info` belong to the current call, and the filler
         // does not outlive it.
         let filler = unsafe { DirectoryFiller::new(fill, info) };
-        let operation = |handler: &FSH, path: &_, info: &OperationInfo<'_, FSH>, context: &_| {
-            let mut filler = filler.ok_or(INVALID_PARAMETER)?;
+        let operation = |handler: &H, file: &OpenFile<'_, H::Context>| {
+            let mut filler = filler.ok_or(NtStatus::INVALID_PARAMETER)?;
             // SAFETY: Dokany passes a NUL-terminated pattern.
             let pattern = unsafe { U16CStr::from_ptr_str(pattern) };
-            handler.find_files_with_pattern(path, pattern, &mut filler, info, context)?;
+            handler.find_files_with_pattern(file, pattern, &mut filler)?;
             check_filled(filler.is_full())
         };
         // SAFETY: The arguments are those of the current call.
@@ -300,8 +307,8 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
         let attributes = FileAttributes::from_bits_retain(attributes);
         // SAFETY: The arguments are those of the current call.
         unsafe {
-            Self::on_file(path, info, |handler, path, info, context| {
-                handler.set_file_attributes(path, attributes, info, context)
+            Self::on_file(path, info, |handler, file| {
+                handler.set_file_attributes(file, attributes)
             })
         }
     }
@@ -313,17 +320,15 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
         last_write: *const FILETIME,
         info: PDOKAN_FILE_INFO,
     ) -> NTSTATUS {
-        let operation = |handler: &FSH, path: &_, info: &OperationInfo<'_, FSH>, context: &_| {
+        let operation = |handler: &H, file: &OpenFile<'_, H::Context>| {
             // SAFETY: Dokany passes null or a valid pointer for each time.
             let times = unsafe { [creation.as_ref(), last_access.as_ref(), last_write.as_ref()] };
             let [creation, last_access, last_write] = times.map(FileTimeOperation::from_raw);
             handler.set_file_time(
-                path,
-                creation.ok_or(INVALID_PARAMETER)?,
-                last_access.ok_or(INVALID_PARAMETER)?,
-                last_write.ok_or(INVALID_PARAMETER)?,
-                info,
-                context,
+                file,
+                creation.ok_or(NtStatus::INVALID_PARAMETER)?,
+                last_access.ok_or(NtStatus::INVALID_PARAMETER)?,
+                last_write.ok_or(NtStatus::INVALID_PARAMETER)?,
             )
         };
         // SAFETY: The arguments are those of the current call.
@@ -332,12 +337,12 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
 
     unsafe extern "system" fn delete_file(path: LPCWSTR, info: PDOKAN_FILE_INFO) -> NTSTATUS {
         // SAFETY: The arguments are those of the current call.
-        unsafe { Self::on_file(path, info, FSH::delete_file) }
+        unsafe { Self::on_file(path, info, set_delete_pending) }
     }
 
     unsafe extern "system" fn delete_directory(path: LPCWSTR, info: PDOKAN_FILE_INFO) -> NTSTATUS {
         // SAFETY: The arguments are those of the current call.
-        unsafe { Self::on_file(path, info, FSH::delete_directory) }
+        unsafe { Self::on_file(path, info, set_delete_pending) }
     }
 
     unsafe extern "system" fn move_file(
@@ -346,12 +351,12 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
         replace_if_existing: BOOL,
         info: PDOKAN_FILE_INFO,
     ) -> NTSTATUS {
-        let operation = |handler: &FSH, path: &_, info: &OperationInfo<'_, FSH>, context: &_| {
+        let operation = |handler: &H, file: &OpenFile<'_, H::Context>| {
             // SAFETY: Dokany passes a NUL-terminated path.
             let new_path = unsafe { U16CStr::from_ptr_str(new_path) };
             // The driver copies the flags of `FileRenameInformationEx` to this
             // value. A POSIX rename that replaces a file sends 3, not 1.
-            handler.move_file(path, new_path, replace_if_existing != 0, info, context)
+            handler.move_file(file, new_path, replace_if_existing != 0)
         };
         // SAFETY: The arguments are those of the current call.
         unsafe { Self::on_file(path, info, operation) }
@@ -364,8 +369,8 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
     ) -> NTSTATUS {
         // SAFETY: The arguments are those of the current call.
         unsafe {
-            Self::on_file(path, info, |handler, path, info, context| {
-                handler.set_end_of_file(path, offset, info, context)
+            Self::on_file(path, info, |handler, file| {
+                handler.set_end_of_file(file, unsigned(offset)?)
             })
         }
     }
@@ -377,8 +382,8 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
     ) -> NTSTATUS {
         // SAFETY: The arguments are those of the current call.
         unsafe {
-            Self::on_file(path, info, |handler, path, info, context| {
-                handler.set_allocation_size(path, size, info, context)
+            Self::on_file(path, info, |handler, file| {
+                handler.set_allocation_size(file, unsigned(size)?)
             })
         }
     }
@@ -391,8 +396,8 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
     ) -> NTSTATUS {
         // SAFETY: The arguments are those of the current call.
         unsafe {
-            Self::on_file(path, info, |handler, path, info, context| {
-                handler.lock_file(path, offset, length, info, context)
+            Self::on_file(path, info, |handler, file| {
+                handler.lock_file(file, bits(offset), bits(length))
             })
         }
     }
@@ -405,8 +410,8 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
     ) -> NTSTATUS {
         // SAFETY: The arguments are those of the current call.
         unsafe {
-            Self::on_file(path, info, |handler, path, info, context| {
-                handler.unlock_file(path, offset, length, info, context)
+            Self::on_file(path, info, |handler, file| {
+                handler.unlock_file(file, bits(offset), bits(length))
             })
         }
     }
@@ -417,13 +422,13 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
         free: PULONGLONG,
         info: PDOKAN_FILE_INFO,
     ) -> NTSTATUS {
-        let operation = |handler: &FSH, info: &OperationInfo<'_, FSH>| {
-            let space = handler.get_disk_free_space(info)?;
+        let operation = |handler: &H, info: &OperationInfo<'_>| {
+            let space = handler.disk_space(info)?;
             // SAFETY: Dokany passes null or a valid pointer for each value.
             unsafe {
-                store(available, space.available_byte_count);
-                store(total, space.byte_count);
-                store(free, space.free_byte_count);
+                store(available, space.available);
+                store(total, space.total);
+                store(free, space.free);
             }
             Ok(())
         };
@@ -441,8 +446,8 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
         fs_name_length: DWORD,
         info: PDOKAN_FILE_INFO,
     ) -> NTSTATUS {
-        let operation = |handler: &FSH, info: &OperationInfo<'_, FSH>| {
-            let volume = handler.get_volume_information(info)?;
+        let operation = |handler: &H, info: &OperationInfo<'_>| {
+            let volume = handler.volume_information(info)?;
             for (text, buffer, length) in [
                 (volume.name, name, name_length),
                 (volume.fs_name, fs_name, fs_name_length),
@@ -451,7 +456,8 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
                     // SAFETY: Dokany gives the buffer and its length in UTF-16
                     // units to this call.
                     let buffer = unsafe { output(buffer, length) }?;
-                    text.copy_truncated(buffer).map_err(|_| INVALID_PARAMETER)?;
+                    text.copy_truncated(buffer)
+                        .map_err(|_| NtStatus::INVALID_PARAMETER)?;
                 }
             }
             // SAFETY: Dokany passes null or a valid pointer for each value.
@@ -467,10 +473,11 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
     }
 
     unsafe extern "system" fn mounted(mount_point: LPCWSTR, info: PDOKAN_FILE_INFO) -> NTSTATUS {
-        let operation = |handler: &FSH, info: &OperationInfo<'_, FSH>| {
+        let operation = |handler: &H, info: &OperationInfo<'_>| {
             // SAFETY: Dokany passes a NUL-terminated mount point.
             let mount_point = unsafe { U16CStr::from_ptr_str(mount_point) };
-            handler.mounted(mount_point, info)
+            handler.mounted(mount_point, info);
+            Ok(())
         };
         // SAFETY: `info` is the argument of the current call.
         unsafe { Self::on_volume(info, operation) }
@@ -478,7 +485,12 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
 
     unsafe extern "system" fn unmounted(info: PDOKAN_FILE_INFO) -> NTSTATUS {
         // SAFETY: `info` is the argument of the current call.
-        unsafe { Self::on_volume(info, FSH::unmounted) }
+        unsafe {
+            Self::on_volume(info, |handler, info| {
+                handler.unmounted(info);
+                Ok(())
+            })
+        }
     }
 
     unsafe extern "system" fn get_file_security(
@@ -489,7 +501,7 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
         length_needed: PULONG,
         info: PDOKAN_FILE_INFO,
     ) -> NTSTATUS {
-        let operation = |handler: &FSH, path: &_, info: &OperationInfo<'_, FSH>, context: &_| {
+        let operation = |handler: &H, file: &OpenFile<'_, H::Context>| {
             // SAFETY: Dokany passes a valid pointer to the requested parts, and
             // gives the buffer and its length to this call.
             let (parts, buffer) = unsafe {
@@ -498,8 +510,8 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
                     output(descriptor.cast::<u8>(), descriptor_length)?,
                 )
             };
-            let needed = handler.get_file_security(path, parts, buffer, info, context)?;
-            let needed = u32::try_from(needed).map_err(|_| INVALID_PARAMETER)?;
+            let needed = handler.file_security(file, parts, buffer)?;
+            let needed = u32::try_from(needed).map_err(|_| NtStatus::INVALID_PARAMETER)?;
             // SAFETY: Dokany passes a valid pointer for the length.
             unsafe { length_needed.write(needed) };
             check_filled(needed > descriptor_length)
@@ -515,7 +527,7 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
         descriptor_length: ULONG,
         info: PDOKAN_FILE_INFO,
     ) -> NTSTATUS {
-        let operation = |handler: &FSH, path: &_, info: &OperationInfo<'_, FSH>, context: &_| {
+        let operation = |handler: &H, file: &OpenFile<'_, H::Context>| {
             // SAFETY: Dokany passes a valid pointer to the changed parts, and
             // gives the descriptor and its length to this call.
             let (parts, descriptor) = unsafe {
@@ -524,7 +536,7 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
                     input(descriptor.cast::<u8>(), descriptor_length)?,
                 )
             };
-            handler.set_file_security(path, parts, descriptor, info, context)
+            handler.set_file_security(file, parts, descriptor)
         };
         // SAFETY: The arguments are those of the current call.
         unsafe { Self::on_file(path, info, operation) }
@@ -539,9 +551,9 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
         // SAFETY: `fill` and `fill_context` belong to the current call, and the
         // filler does not outlive it.
         let filler = unsafe { StreamFiller::new(fill, fill_context) };
-        let operation = |handler: &FSH, path: &_, info: &OperationInfo<'_, FSH>, context: &_| {
-            let mut filler = filler.ok_or(INVALID_PARAMETER)?;
-            handler.find_streams(path, &mut filler, info, context)?;
+        let operation = |handler: &H, file: &OpenFile<'_, H::Context>| {
+            let mut filler = filler.ok_or(NtStatus::INVALID_PARAMETER)?;
+            handler.find_streams(file, &mut filler)?;
             check_filled(filler.is_full())
         };
         // SAFETY: The arguments are those of the current call.
@@ -549,10 +561,36 @@ impl<FSH: FileSystemHandler> Callbacks<FSH> {
     }
 }
 
+/// Handle both functions of Dokany that request or cancel a removal.
+fn set_delete_pending<H: FileSystemHandler>(
+    handler: &H,
+    file: &OpenFile<'_, H::Context>,
+) -> OperationResult<()> {
+    handler.set_delete_pending(file, file.info().delete_pending())
+}
+
+/// Convert an offset or a size, which cannot be negative.
+fn unsigned(value: i64) -> OperationResult<u64> {
+    u64::try_from(value).map_err(|_| NtStatus::INVALID_PARAMETER)
+}
+
+/// Convert a part of a lock range. Windows permits each value of 64 bits.
+fn bits(value: i64) -> u64 {
+    u64::from_ne_bytes(value.to_ne_bytes())
+}
+
+/// Check the number of bytes that a handler reports.
+fn check_count(count: usize, buffer_length: u32) -> OperationResult<u32> {
+    u32::try_from(count)
+        .ok()
+        .filter(|count| *count <= buffer_length)
+        .ok_or(NtStatus::INTERNAL_ERROR)
+}
+
 /// Return the status that tells Windows whether the output is complete.
 fn check_filled(is_full: bool) -> OperationResult<()> {
     if is_full {
-        Err(BUFFER_OVERFLOW)
+        Err(NtStatus::BUFFER_OVERFLOW)
     } else {
         Ok(())
     }
@@ -564,12 +602,13 @@ fn check_filled(is_full: bool) -> OperationResult<()> {
 ///
 /// If `length` is not zero and `buffer` is not null, `buffer` is valid for
 /// reads of `length` bytes. The bytes do not change during `'a`.
+#[expect(unsafe_code, reason = "the C interface passes a pointer and a length")]
 unsafe fn input<'a>(buffer: *const u8, length: u32) -> OperationResult<&'a [u8]> {
     if length == 0 {
         return Ok(&[]);
     }
     if buffer.is_null() {
-        return Err(INVALID_PARAMETER);
+        return Err(NtStatus::INVALID_PARAMETER);
     }
     // SAFETY: The pointer is not null, and the caller ensures the rest.
     Ok(unsafe { slice::from_raw_parts(buffer, length as usize) })
@@ -586,12 +625,13 @@ unsafe fn input<'a>(buffer: *const u8, length: u32) -> OperationResult<&'a [u8]>
 /// If `length` is not zero and `buffer` is not null, `buffer` is valid for
 /// reads and writes of `length` elements. Nothing else uses it during `'a`. A
 /// `T` of zero bytes is valid.
+#[expect(unsafe_code, reason = "the C interface passes a pointer and a length")]
 unsafe fn output<'a, T>(buffer: *mut T, length: u32) -> OperationResult<&'a mut [T]> {
     if length == 0 {
         return Ok(&mut []);
     }
     if buffer.is_null() {
-        return Err(INVALID_PARAMETER);
+        return Err(NtStatus::INVALID_PARAMETER);
     }
     // SAFETY: The pointer is not null, and the caller ensures the rest. The
     // elements are initialized before the slice exists.
@@ -606,6 +646,7 @@ unsafe fn output<'a, T>(buffer: *mut T, length: u32) -> OperationResult<&'a mut 
 /// # Safety
 ///
 /// `target` is null or valid for a write.
+#[expect(unsafe_code, reason = "the C interface passes a pointer")]
 unsafe fn store<T>(target: *mut T, value: T) {
     if !target.is_null() {
         // SAFETY: The pointer is not null, so the caller ensures that it is

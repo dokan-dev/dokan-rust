@@ -1,8 +1,7 @@
 //! Shared input exercisers used by fuzz engines and property tests.
 
 use dokan::{
-    AccessRights, CreateDisposition, CreateOptions, FileAttributes, NtStatus,
-    map_kernel_to_user_create_file_flags,
+    AccessRights, CreateDisposition, CreateOptions, FileAttributes, NtStatus, Win32CreateFlags,
 };
 use widestring::U16CString;
 
@@ -33,8 +32,8 @@ pub fn exercise_api_inputs(data: &[u8]) {
 
     let disposition =
         CreateDisposition::try_from(disposition_raw % 6).expect("modulo produces a valid value");
-    let first = map_kernel_to_user_create_file_flags(access, attributes, options, disposition);
-    let second = map_kernel_to_user_create_file_flags(access, attributes, options, disposition);
+    let first = Win32CreateFlags::from_kernel(access, attributes, options, disposition);
+    let second = Win32CreateFlags::from_kernel(access, attributes, options, disposition);
     assert_eq!(first, second);
 
     let status_bits = word(data, 16);

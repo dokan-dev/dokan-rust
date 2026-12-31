@@ -1,33 +1,25 @@
 use crate::{VolumeFeatures, WideStringRef};
 
-/// Information about volume returned by [`FileSystemHandler::get_volume_information`].
+/// The names and the properties of a volume.
 ///
-/// [`FileSystemHandler::get_volume_information`]: crate::FileSystemHandler::get_volume_information
+/// [`FileSystemHandler::volume_information`](crate::FileSystemHandler::volume_information)
+/// returns it.
 #[derive(Debug, Clone, Copy)]
 pub struct VolumeInfo<'a> {
-    /// Name of the volume.
+    /// Label of the volume.
     pub name: WideStringRef<'a>,
-
     /// Serial number of the volume.
     pub serial_number: u32,
-
-    /// The maximum length of a path component that is supported.
+    /// Largest number of UTF-16 units in one name. For NTFS, this is 255.
     pub max_component_length: u32,
-
-    /// The flags associated with the file system.
+    /// What the file system supports.
     ///
-    /// It can be combination of one or more [flags] defined by Windows.
-    ///
-    /// `FILE_READ_ONLY_VOLUME` is automatically added if
-    /// [`MountFlags::WRITE_PROTECT`] was specified when mounting the volume.
-    ///
-    /// [flags]: https://docs.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumeinformationw#parameters
-    /// [`MountFlags::WRITE_PROTECT`]: crate::MountFlags::WRITE_PROTECT
+    /// For [`MountFlags::WRITE_PROTECT`](crate::MountFlags::WRITE_PROTECT),
+    /// Dokany adds [`VolumeFeatures::READ_ONLY_VOLUME`].
     pub features: VolumeFeatures,
-
     /// Name of the file system.
     ///
-    /// Windows checks feature availability based on file system name, so it is recommended to set
-    /// it to well-known names like NTFS or FAT.
+    /// Some programs, such as the elevation of Windows, work only with a known
+    /// name. `NTFS` is the usual choice.
     pub fs_name: WideStringRef<'a>,
 }
