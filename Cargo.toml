@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/*"]
 default-members = ["crates/dokan-sys", "crates/dokan"]
-resolver = "2"
+resolver = "3"
 
 [workspace.package]
 version = "0.5.0+dokan231"
