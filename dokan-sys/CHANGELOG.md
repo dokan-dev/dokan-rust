@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Upgrade to **Dokan 2.3.1**. The C interface is the same as in 2.3.0, so the
+  generated bindings do not change.
+
 ## [0.4.0] - 2026-08-07
 
 ### Added

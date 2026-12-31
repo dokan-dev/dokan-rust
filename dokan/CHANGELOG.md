@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Upgrade to **Dokan 2.3.1** through `dokan-sys`.
+
 ### Fixed
 
 - Pass `replace_if_existing = true` to `FileSystemHandler::move_file` for each

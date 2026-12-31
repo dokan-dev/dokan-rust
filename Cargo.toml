@@ -4,7 +4,7 @@ default-members = ["dokan-sys", "dokan"]
 resolver = "2"
 
 [workspace.package]
-version = "0.4.0+dokan230"
+version = "0.4.0+dokan231"
 authors = ["DDoSolitary <DDoSolitary@gmail.com>"]
 edition = "2024"
 rust-version = "1.85"

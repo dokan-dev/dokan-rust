@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "dokan"
-version = "0.4.0+dokan230"
+version = "0.4.0+dokan231"
 dependencies = [
  "bitflags",
  "clap",
@@ -301,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "dokan-fuzz"
-version = "0.4.0+dokan230"
+version = "0.4.0+dokan231"
 dependencies = [
  "bolero",
  "dokan",
@@ -311,7 +311,7 @@ dependencies = [
 
 [[package]]
 name = "dokan-sys"
-version = "0.4.0+dokan230"
+version = "0.4.0+dokan231"
 dependencies = [
  "cc",
 ]
@@ -330,7 +330,7 @@ checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
 
 [[package]]
 name = "generate-dokan-bindings"
-version = "0.4.0+dokan230"
+version = "0.4.0+dokan231"
 dependencies = [
  "bindgen",
 ]
