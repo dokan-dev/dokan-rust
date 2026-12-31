@@ -82,7 +82,6 @@ fn installed_library(major_version: &str) -> Option<String> {
     let architecture = match variable("CARGO_CFG_TARGET_ARCH").as_str() {
         "x86" => "x86",
         "x86_64" => "x64",
-        // The installer sets no variable for ARM64.
         "aarch64" => "ARM64",
         other => panic!("Dokany does not support the target architecture {other}"),
     };

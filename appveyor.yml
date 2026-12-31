@@ -50,6 +50,8 @@ init:
         }
       }
 
+      # Start the arguments with `--` if one of them looks like a parameter of
+      # PowerShell, such as `-p`. Quote a `--` for the program itself.
       function ExecuteExe {
         Param(
           [Parameter(Mandatory=$true)]
@@ -69,8 +71,12 @@ install:
       Start-Process "$Env:TEMP\DokanSetup.exe" -ArgumentList '/quiet /norestart' -Wait
 
       if ($Env:USE_INSTALLED_LIB -eq $true) {
-          $Env:DokanLibrary2_LibraryPath_x64 = 'C:\Program Files\Dokan\DokanLibrary-2.3.1\lib\'
-          $Env:DokanLibrary2_LibraryPath_x86 = 'C:\Program Files\Dokan\DokanLibrary-2.3.1\x86\lib\'
+          # The setup program sets these variables, but not for this process.
+          foreach ($Name in 'DokanLibrary2_LibraryPath_x64', 'DokanLibrary2_LibraryPath_x86') {
+              $Directory = [Environment]::GetEnvironmentVariable($Name, 'Machine')
+              if (-not $Directory) { throw "the setup program did not set $Name" }
+              Set-Item "Env:$Name" $Directory
+          }
       } else {
           Remove-Item 'C:\Windows\System32\dokan2.dll'
           Remove-Item 'C:\Windows\SysWOW64\dokan2.dll'
@@ -106,7 +112,7 @@ before_build:
           ExecuteExe cargo fmt --all -- --check
           ExecuteExe -- cargo clippy --workspace --all-targets --all-features --locked '--' -D warnings
           ExecuteExe cargo deny --locked check
-          ExecuteExe cargo package -p dokan-sys -p dokan --locked
+          ExecuteExe -- cargo package -p dokan-sys -p dokan --locked
       }
 
 build_script:
@@ -118,7 +124,7 @@ test_script:
   - cmd: cargo test --release --workspace --all-features --locked -- --ignored --test-threads=1
   - ps: |
       if ($Env:QUALITY_GATES -eq "true") {
-          ExecuteExe cargo llvm-cov --workspace --all-features --locked --summary-only --fail-under-lines 75 -- --test-threads=1
+          ExecuteExe -- cargo llvm-cov --workspace --all-features --locked --summary-only --fail-under-lines 75 '--' --test-threads=1
       }
 
 deploy_script:

@@ -12,8 +12,9 @@ dokan-sys = "0.5"
 The crate needs Rust 1.85 and a C toolchain for the target. A program loads `dokan2.dll` when it
 starts. The build script finds the import library in one of two ways:
 
-- If the environment variable `DokanLibrary2_LibraryPath_x64` or `DokanLibrary2_LibraryPath_x86`
-  names a directory, the script links the library there. The installer of Dokany sets both.
+- If the environment variable `DokanLibrary2_LibraryPath_<x64|x86|ARM64>` for the target names a
+  directory, the script links the library there. `DokanSetup.exe` sets it with the development
+  files. The MSI packages set it only with the property `INSTALLDEVFILES=1`.
 - Otherwise the script builds the library from the sources in this crate. Set
   `DOKAN_DLL_OUTPUT_PATH` to a directory to get a copy of the DLL.
 
