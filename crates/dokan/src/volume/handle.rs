@@ -1,4 +1,4 @@
-//! The notifications about the files of a volume.
+//! A shared handle, and the notifications about the files of a volume.
 
 use std::{
     ffi::c_void,
@@ -12,12 +12,13 @@ use dokan_sys::{
 };
 use widestring::{U16CStr, U16CString};
 
-use crate::{EntryKind, RequestError};
+use crate::{EntryKind, RequestError, WideStringRef};
 
 /// An instance of Dokany.
 struct Instance {
     /// The address of the native instance, until its close.
     address: RwLock<Option<usize>>,
+    mount_point: U16CString,
 }
 
 impl Instance {
@@ -33,8 +34,11 @@ fn pointer(instance: usize) -> *mut c_void {
 
 /// A shared handle of a mounted volume.
 ///
-/// It reports a change that did not come through Windows, for example a change
-/// of a remote storage. Programs that watch the directory, such as the Explorer,
+/// It can [`unmount`](Self::unmount) the volume, for example when the user
+/// presses Ctrl+C.
+///
+/// It also reports a change that did not come through Windows, for example a
+/// change of a remote storage. Programs that watch the directory, such as the Explorer,
 /// then show the new state.
 ///
 /// Each path starts at the root of the volume with a backslash, as in the
@@ -48,9 +52,10 @@ pub struct VolumeHandle(Arc<Instance>);
 
 #[expect(unsafe_code, reason = "the notifications are C functions")]
 impl VolumeHandle {
-    pub(super) fn new(instance: DOKAN_HANDLE) -> Self {
+    pub(super) fn new(instance: DOKAN_HANDLE, mount_point: U16CString) -> Self {
         Self(Arc::new(Instance {
             address: RwLock::new(Some(instance.expose_provenance())),
+            mount_point,
         }))
     }
 
@@ -82,6 +87,32 @@ impl VolumeHandle {
             .is_some_and(|instance| unsafe { DokanIsFileSystemRunning(pointer(instance)) } != 0)
     }
 
+    /// Return the mount point.
+    ///
+    /// See [`MountedVolume::mount_point`](crate::MountedVolume::mount_point).
+    #[must_use]
+    pub fn mount_point(&self) -> &U16CStr {
+        &self.0.mount_point
+    }
+
+    /// Ask the driver to unmount the volume.
+    ///
+    /// The function returns before the unmount is complete.
+    /// [`MountedVolume::wait`](crate::MountedVolume::wait) returns after it. A
+    /// callback can call this function too.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RequestError::NotMounted`] if the volume is not mounted, and
+    /// [`RequestError::Refused`] if the driver refuses the request.
+    pub fn unmount(&self) -> Result<(), RequestError> {
+        // Another volume can use the mount point after the end of this one.
+        if !self.is_mounted() {
+            return Err(RequestError::NotMounted);
+        }
+        super::unmount(self.mount_point())
+    }
+
     /// Call `notify` with the instance, which stays open during the call.
     fn notify(&self, notify: impl FnOnce(DOKAN_HANDLE) -> BOOL) -> Result<(), RequestError> {
         let instance = self.0.lock();
@@ -92,7 +123,7 @@ impl VolumeHandle {
     /// Call `notify` with the instance and the terminated path for Dokany.
     fn notify_path(
         &self,
-        path: &U16CStr,
+        path: WideStringRef<'_>,
         notify: impl FnOnce(DOKAN_HANDLE, LPCWSTR) -> BOOL,
     ) -> Result<(), RequestError> {
         let path = drive_path(path)?;
@@ -104,13 +135,13 @@ impl VolumeHandle {
     /// # Errors
     ///
     /// See [`RequestError`].
-    pub fn notify_created(
+    pub fn notify_created<'a>(
         &self,
-        path: impl AsRef<U16CStr>,
+        path: impl Into<WideStringRef<'a>>,
         kind: EntryKind,
     ) -> Result<(), RequestError> {
         // SAFETY: The instance is open, and the path is terminated.
-        self.notify_path(path.as_ref(), |instance, path| unsafe {
+        self.notify_path(path.into(), |instance, path| unsafe {
             DokanNotifyCreate(instance, path, kind.is_dir().into())
         })
     }
@@ -120,13 +151,13 @@ impl VolumeHandle {
     /// # Errors
     ///
     /// See [`RequestError`].
-    pub fn notify_removed(
+    pub fn notify_removed<'a>(
         &self,
-        path: impl AsRef<U16CStr>,
+        path: impl Into<WideStringRef<'a>>,
         kind: EntryKind,
     ) -> Result<(), RequestError> {
         // SAFETY: The instance is open, and the path is terminated.
-        self.notify_path(path.as_ref(), |instance, path| unsafe {
+        self.notify_path(path.into(), |instance, path| unsafe {
             DokanNotifyDelete(instance, path, kind.is_dir().into())
         })
     }
@@ -136,9 +167,12 @@ impl VolumeHandle {
     /// # Errors
     ///
     /// See [`RequestError`].
-    pub fn notify_updated(&self, path: impl AsRef<U16CStr>) -> Result<(), RequestError> {
+    pub fn notify_updated<'a>(
+        &self,
+        path: impl Into<WideStringRef<'a>>,
+    ) -> Result<(), RequestError> {
         // SAFETY: The instance is open, and the path is terminated.
-        self.notify_path(path.as_ref(), |instance, path| unsafe {
+        self.notify_path(path.into(), |instance, path| unsafe {
             DokanNotifyUpdate(instance, path)
         })
     }
@@ -148,9 +182,12 @@ impl VolumeHandle {
     /// # Errors
     ///
     /// See [`RequestError`].
-    pub fn notify_xattr_updated(&self, path: impl AsRef<U16CStr>) -> Result<(), RequestError> {
+    pub fn notify_xattr_updated<'a>(
+        &self,
+        path: impl Into<WideStringRef<'a>>,
+    ) -> Result<(), RequestError> {
         // SAFETY: The instance is open, and the path is terminated.
-        self.notify_path(path.as_ref(), |instance, path| unsafe {
+        self.notify_path(path.into(), |instance, path| unsafe {
             DokanNotifyXAttrUpdate(instance, path)
         })
     }
@@ -163,15 +200,14 @@ impl VolumeHandle {
     /// # Errors
     ///
     /// See [`RequestError`].
-    pub fn notify_renamed(
+    pub fn notify_renamed<'a, 'b>(
         &self,
-        old_path: impl AsRef<U16CStr>,
-        new_path: impl AsRef<U16CStr>,
+        old_path: impl Into<WideStringRef<'a>>,
+        new_path: impl Into<WideStringRef<'b>>,
         kind: EntryKind,
     ) -> Result<(), RequestError> {
-        let (old_path, new_path) = (old_path.as_ref(), new_path.as_ref());
-        let is_same_directory = directory(old_path) == directory(new_path);
-        let (old_path, new_path) = (drive_path(old_path)?, drive_path(new_path)?);
+        let (old_path, new_path) = (drive_path(old_path.into())?, drive_path(new_path.into())?);
+        let is_same_directory = directory(&old_path) == directory(&new_path);
         // SAFETY: The lock keeps the instance open, and both paths are
         // terminated.
         self.notify(|instance| unsafe {
@@ -200,14 +236,11 @@ const BACKSLASH: u16 = b'\\' as u16;
 ///
 /// Dokany removes the drive letter and the colon without a check. It does the
 /// same when the mount point is a directory.
-fn drive_path(path: &U16CStr) -> Result<U16CString, RequestError> {
-    if path.as_slice().first() != Some(&BACKSLASH) {
-        return Err(RequestError::InvalidPath);
-    }
-    let units = [u16::from(b'M'), u16::from(b':')];
-    let path = [&units, path.as_slice()].concat();
-    // The source is terminated, so it holds no other NUL.
-    U16CString::from_vec(path).map_err(|_| RequestError::InvalidPath)
+fn drive_path(path: WideStringRef<'_>) -> Result<U16CString, RequestError> {
+    let units = vec![u16::from(b'M'), u16::from(b':')];
+    path.append_to(units)
+        .filter(|path| path.as_slice().get(2) == Some(&BACKSLASH))
+        .ok_or(RequestError::InvalidPath)
 }
 
 fn directory(path: &U16CStr) -> &[u16] {
@@ -224,12 +257,9 @@ mod tests {
 
     #[test]
     fn a_notification_needs_a_path_from_the_root() {
-        assert_eq!(
-            drive_path(u16cstr!("\\a\\b")).unwrap(),
-            u16cstr!("M:\\a\\b")
-        );
-        for path in [u16cstr!(""), u16cstr!("a"), u16cstr!("M:\\a")] {
-            assert_eq!(drive_path(path), Err(RequestError::InvalidPath));
+        assert_eq!(drive_path("\\a\\b".into()).unwrap(), u16cstr!("M:\\a\\b"));
+        for path in ["", "a", "M:\\a", "\\a\0"] {
+            assert_eq!(drive_path(path.into()), Err(RequestError::InvalidPath));
         }
     }
 

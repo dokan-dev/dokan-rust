@@ -12,10 +12,7 @@ use std::{
 
 use dokan::{MountFlags, MountOptions, MountedVolume, VolumeHandle, driver_version, unmount};
 
-use crate::{
-    handler::{HandlerSignal, TestHandler},
-    win32::wide,
-};
+use crate::handler::{HandlerSignal, TestHandler};
 
 pub(crate) const MOUNT_POINT: &str = "Z:\\";
 
@@ -87,7 +84,7 @@ pub(crate) fn with_test_drive(scope: impl FnOnce(&TestDriveContext)) {
     }
     let _guard = lock_drives();
     // A killed test can leave the drive mounted.
-    let _ = unmount(wide(MOUNT_POINT));
+    let _ = unmount(MOUNT_POINT);
 
     let (sender, signals) = mpsc::sync_channel(1024);
     let volume = MountOptions::new()
@@ -96,7 +93,7 @@ pub(crate) fn with_test_drive(scope: impl FnOnce(&TestDriveContext)) {
         .timeout(Duration::from_secs(15))
         .allocation_unit_size(1024)
         .sector_size(1024)
-        .mount(TestHandler::new(sender), wide(MOUNT_POINT))
+        .mount(TestHandler::new(sender), MOUNT_POINT)
         .unwrap();
     let context = TestDriveContext { signals, volume };
     assert_eq!(context.signal(), HandlerSignal::Mounted);

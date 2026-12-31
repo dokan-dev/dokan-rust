@@ -147,6 +147,20 @@ pub enum CreateDisposition {
     OverwriteIf = FILE_OVERWRITE_IF,
 }
 
+impl CreateDisposition {
+    /// Return whether the request replaces the content of a file that exists.
+    #[must_use]
+    pub const fn replaces_existing(self) -> bool {
+        matches!(self, Self::Supersede | Self::Overwrite | Self::OverwriteIf)
+    }
+
+    /// Return whether the request creates an object that does not exist.
+    #[must_use]
+    pub const fn creates_missing(self) -> bool {
+        !matches!(self, Self::Open | Self::Overwrite)
+    }
+}
+
 /// Convert the value of the kernel. The error is an unknown value.
 impl TryFrom<u32> for CreateDisposition {
     type Error = u32;

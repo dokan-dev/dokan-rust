@@ -10,14 +10,16 @@ use dokan_sys::{
     DOKAN_OPERATIONS, DOKAN_OPTIONS, DOKAN_SUCCESS, DokanCreateFileSystem,
     VOLUME_SECURITY_DESCRIPTOR_MAX_SIZE,
 };
-use widestring::{U16CStr, U16CString};
+use widestring::{U16CString, U16String};
 
 pub use error::MountError;
 pub use flags::MountFlags;
 pub use points::{DeviceType, MountPoint, mount_points};
 
 use crate::{
-    FileSystemHandler, MountedVolume, WRAPPER_VERSION, callbacks::Callbacks, runtime::RuntimeGuard,
+    FileSystemHandler, MountedVolume, WRAPPER_VERSION, WideStringRef,
+    callbacks::{Callbacks, Shared},
+    runtime::RuntimeGuard,
 };
 
 /// The options of a mount.
@@ -26,13 +28,12 @@ use crate::{
 /// use std::time::Duration;
 ///
 /// use dokan::{FileSystemHandler, MountFlags, MountOptions};
-/// use widestring::u16cstr;
 ///
 /// # fn mount(handler: impl FileSystemHandler) -> Result<(), dokan::MountError> {
 /// let volume = MountOptions::new()
 ///     .flags(MountFlags::REMOVABLE | MountFlags::ALT_STREAM)
 ///     .timeout(Duration::from_secs(60))
-///     .mount(handler, u16cstr!("M:"))?;
+///     .mount(handler, "M:")?;
 /// volume.wait();
 /// # Ok(())
 /// # }
@@ -42,7 +43,7 @@ use crate::{
 pub struct MountOptions {
     single_thread: bool,
     flags: MountFlags,
-    unc_name: Option<U16CString>,
+    unc_name: Option<U16String>,
     timeout: Duration,
     allocation_unit_size: u32,
     sector_size: u32,
@@ -90,8 +91,11 @@ impl MountOptions {
     /// Set the UNC name of a network drive, for example `\\server\share`.
     ///
     /// The volume also needs [`MountFlags::NETWORK`].
-    pub fn unc_name(mut self, unc_name: impl Into<U16CString>) -> Self {
-        self.unc_name = Some(unc_name.into());
+    pub fn unc_name<'a>(mut self, unc_name: impl Into<WideStringRef<'a>>) -> Self {
+        self.unc_name = Some(match unc_name.into() {
+            WideStringRef::Utf8(text) => U16String::from_str(text),
+            WideStringRef::Utf16(text) => text.to_owned(),
+        });
         self
     }
 
@@ -146,12 +150,12 @@ impl MountOptions {
     ///
     /// Returns a [`MountError`] if Dokany cannot mount the volume.
     #[expect(unsafe_code, reason = "DokanCreateFileSystem is a C function")]
-    pub fn mount<H: FileSystemHandler>(
+    pub fn mount<'a, H: FileSystemHandler>(
         self,
         handler: H,
-        mount_point: impl AsRef<U16CStr>,
+        mount_point: impl Into<WideStringRef<'a>>,
     ) -> Result<MountedVolume, MountError> {
-        let state = Arc::new(MountState::new(self, handler, mount_point.as_ref())?);
+        let state = Arc::new(MountState::new(self, handler, mount_point.into())?);
         let mut instance = ptr::null_mut();
         // SAFETY: Both records and the data that they name are in `state`. It
         // outlives the instance: `MountedVolume` owns it and closes the instance
@@ -166,7 +170,10 @@ impl MountOptions {
             )
         };
         if result == DOKAN_SUCCESS {
-            Ok(MountedVolume::new(instance, state))
+            // Dokany called `mounted` before it returned.
+            let mount_point = state.shared.mount_point.get().unwrap_or(&state.mount_point);
+            let mount_point = mount_point.clone();
+            Ok(MountedVolume::new(instance, mount_point, state))
         } else {
             Err(MountError::from_raw(result))
         }
@@ -187,18 +194,26 @@ struct MountState<H: FileSystemHandler> {
     // Dokany writes to the options at the start of a mount.
     options: UnsafeCell<DOKAN_OPTIONS>,
     operations: DOKAN_OPERATIONS,
-    _handler: Arc<H>,
-    _mount_point: U16CString,
+    shared: Arc<Shared<H>>,
+    mount_point: U16CString,
     _unc_name: Option<U16CString>,
     // The last field: the runtime outlives the other fields.
     _runtime: RuntimeGuard,
 }
 
 impl<H: FileSystemHandler> MountState<H> {
-    fn new(options: MountOptions, handler: H, mount_point: &U16CStr) -> Result<Self, MountError> {
-        let handler = Arc::new(handler);
-        let mount_point = mount_point.to_owned();
-        let unc_name = options.unc_name;
+    fn new(
+        options: MountOptions,
+        handler: H,
+        mount_point: WideStringRef<'_>,
+    ) -> Result<Self, MountError> {
+        let shared = Arc::new(Shared::new(handler));
+        let mount_point = mount_point.to_terminated().ok_or(MountError::MountPoint)?;
+        let unc_name = options.unc_name.as_ref().map(|name| {
+            let name = WideStringRef::from(name).to_terminated();
+            name.ok_or(MountError::UncName)
+        });
+        let unc_name = unc_name.transpose()?;
 
         let mut descriptor = [0; VOLUME_SECURITY_DESCRIPTOR_MAX_SIZE];
         let source = options.volume_security_descriptor;
@@ -214,7 +229,7 @@ impl<H: FileSystemHandler> MountState<H> {
                 Version: u16::try_from(WRAPPER_VERSION).expect("the version has three digits"),
                 SingleThread: options.single_thread.into(),
                 Options: options.flags.bits(),
-                GlobalContext: Arc::as_ptr(&handler) as u64,
+                GlobalContext: Arc::as_ptr(&shared) as u64,
                 MountPoint: mount_point.as_ptr(),
                 UNCName: unc_name.as_ref().map_or(ptr::null(), |name| name.as_ptr()),
                 Timeout: duration_millis(options.timeout),
@@ -225,8 +240,8 @@ impl<H: FileSystemHandler> MountState<H> {
                 VolumeSecurityDescriptor: descriptor,
             }),
             operations: Callbacks::<H>::TABLE,
-            _handler: handler,
-            _mount_point: mount_point,
+            shared,
+            mount_point,
             _unc_name: unc_name,
             _runtime: RuntimeGuard::acquire(),
         })
@@ -245,8 +260,6 @@ unsafe impl<H: FileSystemHandler> Sync for MountState<H> {}
 
 #[cfg(test)]
 mod tests {
-    use widestring::u16cstr;
-
     use super::*;
 
     struct NoOperations;
@@ -269,7 +282,16 @@ mod tests {
             VOLUME_SECURITY_DESCRIPTOR_MAX_SIZE
                 + 1
         ]);
-        let error = options.mount(NoOperations, u16cstr!("M:")).unwrap_err();
+        let error = options.mount(NoOperations, "M:").unwrap_err();
         assert_eq!(error, MountError::SecurityDescriptorTooLarge);
+    }
+
+    #[test]
+    fn a_text_with_a_nul_is_an_error() {
+        let error = MountOptions::new().mount(NoOperations, "M\0:").unwrap_err();
+        assert_eq!(error, MountError::MountPoint);
+        let options = MountOptions::new().unc_name("\\server\0");
+        let error = options.mount(NoOperations, "M:").unwrap_err();
+        assert_eq!(error, MountError::UncName);
     }
 }

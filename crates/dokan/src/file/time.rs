@@ -30,6 +30,40 @@ pub(crate) fn to_filetime(time: SystemTime) -> FILETIME {
     }
 }
 
+/// The three times of a file.
+///
+/// The fields hold a [`SystemTime`] in a [`FileInfo`](crate::FileInfo) and a
+/// [`FileTimeOperation`] in
+/// [`set_file_time`](crate::FileSystemHandler::set_file_time).
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+pub struct FileTimes<T = SystemTime> {
+    /// Time of the creation.
+    pub creation: T,
+    /// Time of the last access.
+    pub last_access: T,
+    /// Time of the last write.
+    pub last_write: T,
+}
+
+impl<T: Copy> FileTimes<T> {
+    /// Use one value for the three times.
+    #[must_use]
+    pub const fn same(time: T) -> Self {
+        Self {
+            creation: time,
+            last_access: time,
+            last_write: time,
+        }
+    }
+}
+
+/// The Unix epoch, for a file system without times.
+impl Default for FileTimes {
+    fn default() -> Self {
+        Self::same(UNIX_EPOCH)
+    }
+}
+
 /// What to do with one time of a file.
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub enum FileTimeOperation {
@@ -46,6 +80,15 @@ pub enum FileTimeOperation {
 }
 
 impl FileTimeOperation {
+    /// Return the time to set, or `None` if the time does not change.
+    #[must_use]
+    pub const fn new_time(self) -> Option<SystemTime> {
+        match self {
+            Self::SetTime(time) => Some(time),
+            Self::DontChange | Self::DisableUpdate | Self::ResumeUpdate => None,
+        }
+    }
+
     /// Convert the optional time that Dokany passes.
     ///
     /// Return `None` for a time that Windows cannot represent.

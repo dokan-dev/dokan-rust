@@ -4,8 +4,9 @@ use widestring::{U16CStr, U16CString, U16Str, U16String};
 
 /// Borrowed text in UTF-8 or UTF-16.
 ///
-/// A handler passes a name in the form that it has. This crate encodes the name
-/// directly into the buffer of Dokany. The text must not hold a NUL.
+/// A program passes a name or a path in the form that it has, so `"M:"` and
+/// `u16cstr!("M:")` both work. This crate encodes a name of a handler directly
+/// into the buffer of Dokany. The text must not hold a NUL.
 ///
 /// The type converts from `&str`, `&String` and the borrowed types of
 /// [`widestring`].
@@ -24,6 +25,23 @@ pub(crate) enum WideStringCopyError {
 }
 
 impl WideStringRef<'_> {
+    /// Append the text to `units`, and add a NUL at the end.
+    ///
+    /// Return `None` if the result holds another NUL.
+    pub(crate) fn append_to(self, mut units: Vec<u16>) -> Option<U16CString> {
+        match self {
+            Self::Utf8(text) => units.extend(text.encode_utf16()),
+            Self::Utf16(text) => units.extend_from_slice(text.as_slice()),
+        }
+        // `from_vec` accepts a NUL at the end of the text.
+        (!units.contains(&0)).then(|| U16CString::from_vec_truncate(units))
+    }
+
+    /// Return a copy with a NUL at the end, or `None` if the text holds a NUL.
+    pub(crate) fn to_terminated(self) -> Option<U16CString> {
+        self.append_to(Vec::new())
+    }
+
     /// Write the whole text and a NUL.
     pub(crate) fn copy_exact(self, destination: &mut [u16]) -> Result<(), WideStringCopyError> {
         if self.copy_truncated(destination)? {

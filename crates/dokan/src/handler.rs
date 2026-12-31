@@ -4,8 +4,8 @@ use widestring::U16CStr;
 
 use crate::{
     CreateFileRequest, CreatedFile, DirectoryFiller, DiskSpace, FileAttributes, FileInfo,
-    FileTimeOperation, NtStatus, OpenFile, OperationInfo, OperationResult, SecurityInformation,
-    StreamFiller, VolumeInfo,
+    FileTimeOperation, FileTimes, NtStatus, OpenFile, OperationInfo, OperationResult, ReadBuffer,
+    SecurityInformation, StreamFiller, VolumeInfo,
 };
 
 /// Where a write starts.
@@ -64,6 +64,9 @@ pub trait FileSystemHandler: Send + Sync + Sized + 'static {
 
     /// Open or create a file or a directory.
     ///
+    /// [`CreateFileRequest::check_existing`] and
+    /// [`CreateFileRequest::check_missing`] do the usual checks.
+    ///
     /// The [`disposition`](CreateFileRequest::disposition) states what to do if
     /// the object exists or does not exist. For the option
     /// [`DIRECTORY_FILE`](crate::CreateOptions::DIRECTORY_FILE), a file is an
@@ -82,13 +85,11 @@ pub trait FileSystemHandler: Send + Sync + Sized + 'static {
     /// [`NtStatus::ACCESS_DENIED`], [`NtStatus::NOT_A_DIRECTORY`] and
     /// [`NtStatus::FILE_IS_A_DIRECTORY`].
     ///
-    /// Take care with [`NtStatus::ACCESS_DENIED`] for a request with
-    /// [`AccessRights::DELETE`](crate::AccessRights::DELETE). Dokany then asks
-    /// for the parent directory with
-    /// [`AccessRights::DELETE_CHILD`](crate::AccessRights::DELETE_CHILD). If the
-    /// handler opens it, each later callback for the file gets the context of
-    /// the directory, and a removal hits the directory. To refuse the request,
-    /// return [`NtStatus::CANNOT_DELETE`].
+    /// For a request with [`AccessRights::DELETE`](crate::AccessRights::DELETE),
+    /// Windows gets [`NtStatus::CANNOT_DELETE`] in place of
+    /// [`NtStatus::ACCESS_DENIED`]. Programs see the same error for both. After
+    /// `ACCESS_DENIED`, Dokany would open the parent directory and use it as the
+    /// file, so a removal could hit the directory.
     fn create_file(
         &self,
         request: &CreateFileRequest<'_>,
@@ -101,7 +102,7 @@ pub trait FileSystemHandler: Send + Sync + Sized + 'static {
     /// If [`OperationInfo::delete_pending`] is true, remove the file or the
     /// directory now. This is the only place where a removal happens. The
     /// callback cannot report an error, so
-    /// [`set_delete_pending`](Self::set_delete_pending) must check before that
+    /// [`check_delete`](Self::check_delete) must check before that
     /// the removal is possible.
     ///
     /// Also release each lock that [`lock_file`](Self::lock_file) took for this
@@ -114,20 +115,20 @@ pub trait FileSystemHandler: Send + Sync + Sized + 'static {
     /// after it, so most handlers do not need this callback.
     fn close_file(&self, file: &OpenFile<'_, Self::Context>) {}
 
-    /// Read from a file, and return the number of bytes.
+    /// Read from a file.
     ///
-    /// The buffer holds zeros. A result of zero means the end of the file.
+    /// Write the bytes that start at `offset` to `buffer`. If the buffer stays
+    /// empty, the caller gets the end of the file.
     ///
     /// # Errors
     ///
-    /// A count that is larger than the buffer becomes
-    /// [`NtStatus::INTERNAL_ERROR`].
+    /// Return the error of the storage.
     fn read_file(
         &self,
         file: &OpenFile<'_, Self::Context>,
         offset: u64,
-        buffer: &mut [u8],
-    ) -> OperationResult<usize> {
+        buffer: &mut ReadBuffer<'_>,
+    ) -> OperationResult<()> {
         Err(NtStatus::NOT_IMPLEMENTED)
     }
 
@@ -231,34 +232,26 @@ pub trait FileSystemHandler: Send + Sync + Sized + 'static {
     fn set_file_time(
         &self,
         file: &OpenFile<'_, Self::Context>,
-        creation_time: FileTimeOperation,
-        last_access_time: FileTimeOperation,
-        last_write_time: FileTimeOperation,
+        times: &FileTimes<FileTimeOperation>,
     ) -> OperationResult<()> {
         Err(NtStatus::NOT_IMPLEMENTED)
     }
 
-    /// Request the removal of a file or directory, or cancel the request.
+    /// Check that a file or directory can be removed.
     ///
-    /// Do not remove the object here. Only check that the removal is possible,
-    /// for example that a directory is empty. [`cleanup`](Self::cleanup)
-    /// removes the object when the last handle closes and
-    /// [`OperationInfo::delete_pending`] is true.
+    /// Do not remove the object here. Check for example that a directory is
+    /// empty. [`cleanup`](Self::cleanup) removes the object when the last
+    /// handle closes and [`OperationInfo::delete_pending`] is true.
     ///
     /// The driver keeps the request, so a handler does not have to store it. It
-    /// refuses new opens of the object itself.
-    ///
-    /// If `delete` is false, the caller cancels the request. Return `Ok(())`.
+    /// refuses new opens of the object itself. The caller can still cancel the
+    /// request, and `delete_pending` is then false.
     ///
     /// # Errors
     ///
     /// The usual values are [`NtStatus::DIRECTORY_NOT_EMPTY`] and
     /// [`NtStatus::CANNOT_DELETE`].
-    fn set_delete_pending(
-        &self,
-        file: &OpenFile<'_, Self::Context>,
-        delete: bool,
-    ) -> OperationResult<()> {
+    fn check_delete(&self, file: &OpenFile<'_, Self::Context>) -> OperationResult<()> {
         Err(NtStatus::NOT_IMPLEMENTED)
     }
 

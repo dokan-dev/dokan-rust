@@ -21,24 +21,6 @@ use crate::{
 
 type Created = OperationResult<CreatedFile<Handle>>;
 
-/// Return whether the request replaces the content of an existing file.
-fn replaces(disposition: CreateDisposition) -> bool {
-    matches!(
-        disposition,
-        CreateDisposition::Supersede
-            | CreateDisposition::Overwrite
-            | CreateDisposition::OverwriteIf
-    )
-}
-
-/// Return whether the request fails if the object does not exist.
-fn needs_existing(disposition: CreateDisposition) -> bool {
-    matches!(
-        disposition,
-        CreateDisposition::Open | CreateDisposition::Overwrite
-    )
-}
-
 pub(crate) fn create_file(fs: &MemFs, request: &CreateFileRequest<'_>) -> Created {
     let Some((directory, name)) = path::resolve(&fs.root, request.path)? else {
         return open_root(fs, request);
@@ -52,17 +34,9 @@ pub(crate) fn create_file(fs: &MemFs, request: &CreateFileRequest<'_>) -> Create
 }
 
 fn open_root(fs: &MemFs, request: &CreateFileRequest<'_>) -> Created {
-    if request.options.contains(CreateOptions::NON_DIRECTORY_FILE) {
-        return Err(NtStatus::FILE_IS_A_DIRECTORY);
-    }
-    match request.disposition {
-        CreateDisposition::Open | CreateDisposition::OpenIf => {
-            let handle = Handle::new(Arc::clone(&fs.root), None);
-            Ok(CreatedFile::existing(handle, EntryKind::Directory))
-        }
-        CreateDisposition::Create => Err(NtStatus::OBJECT_NAME_COLLISION),
-        _ => Err(NtStatus::INVALID_PARAMETER),
-    }
+    request.check_existing(EntryKind::Directory)?;
+    let handle = Handle::new(Arc::clone(&fs.root), None);
+    Ok(CreatedFile::existing(handle, EntryKind::Directory))
 }
 
 fn open_existing(
@@ -75,16 +49,10 @@ fn open_existing(
         if request.options.contains(CreateOptions::DELETE_ON_CLOSE) {
             return Err(NtStatus::CANNOT_DELETE);
         }
-        let changes = replaces(request.disposition)
+        let changes = request.disposition.replaces_existing()
             || !entry.is_dir() && request.desired_access.intersects(write);
         if changes {
-            // After ACCESS_DENIED for a request with this right, Dokany opens the
-            // directory in place of the file.
-            return Err(if request.desired_access.contains(AccessRights::DELETE) {
-                NtStatus::CANNOT_DELETE
-            } else {
-                NtStatus::ACCESS_DENIED
-            });
+            return Err(NtStatus::ACCESS_DENIED);
         }
     }
     if let Some(stream) = name.stream {
@@ -97,13 +65,8 @@ fn open_existing(
 }
 
 fn open_file(entry: &Arc<Entry>, data: &Data, request: &CreateFileRequest<'_>) -> Created {
-    if request.disposition == CreateDisposition::Create {
-        return Err(NtStatus::OBJECT_NAME_COLLISION);
-    }
-    if request.options.contains(CreateOptions::DIRECTORY_FILE) {
-        return Err(NtStatus::NOT_A_DIRECTORY);
-    }
-    if replaces(request.disposition) {
+    request.check_existing(EntryKind::File)?;
+    if request.disposition.replaces_existing() {
         let mut stat = entry.stat.write().unwrap();
         // Windows asks for this check, so that a program does not lose the
         // attributes by accident.
@@ -121,15 +84,7 @@ fn open_file(entry: &Arc<Entry>, data: &Data, request: &CreateFileRequest<'_>) -
 }
 
 fn open_directory(entry: &Arc<Entry>, request: &CreateFileRequest<'_>) -> Created {
-    if request.disposition == CreateDisposition::Create {
-        return Err(NtStatus::OBJECT_NAME_COLLISION);
-    }
-    if request.options.contains(CreateOptions::NON_DIRECTORY_FILE) {
-        return Err(NtStatus::FILE_IS_A_DIRECTORY);
-    }
-    if replaces(request.disposition) {
-        return Err(NtStatus::INVALID_PARAMETER);
-    }
+    request.check_existing(EntryKind::Directory)?;
     let handle = Handle::new(Arc::clone(entry), None);
     Ok(CreatedFile::existing(handle, EntryKind::Directory))
 }
@@ -141,10 +96,8 @@ fn open_stream(entry: &Arc<Entry>, name: &U16Str, request: &CreateFileRequest<'_
     }
     let mut stat = entry.stat.write().unwrap();
     if let Some(stream) = stat.streams.get(EntryNameRef::new(name)).cloned() {
-        if request.disposition == CreateDisposition::Create {
-            return Err(NtStatus::OBJECT_NAME_COLLISION);
-        }
-        if replaces(request.disposition) {
+        request.check_existing(EntryKind::File)?;
+        if request.disposition.replaces_existing() {
             stream.write().unwrap().clear();
             stat.touch();
         }
@@ -152,9 +105,7 @@ fn open_stream(entry: &Arc<Entry>, name: &U16Str, request: &CreateFileRequest<'_
         let handle = Handle::new(Arc::clone(entry), Some(stream));
         return Ok(CreatedFile::existing(handle, EntryKind::File));
     }
-    if needs_existing(request.disposition) {
-        return Err(NtStatus::OBJECT_NAME_NOT_FOUND);
-    }
+    request.check_missing()?;
     if stat.is_read_only() {
         return Err(NtStatus::ACCESS_DENIED);
     }
@@ -174,18 +125,11 @@ fn create_new(
     name: &FullName<'_>,
     request: &CreateFileRequest<'_>,
 ) -> Created {
-    if needs_existing(request.disposition) {
-        return Err(NtStatus::OBJECT_NAME_NOT_FOUND);
-    }
+    let kind = request.check_missing()?;
     if name.file.is_empty() {
         return Err(NtStatus::OBJECT_NAME_INVALID);
     }
-    let kind = if request.options.contains(CreateOptions::DIRECTORY_FILE) {
-        EntryKind::Directory
-    } else {
-        EntryKind::File
-    };
-    if kind.is_dir() && (name.stream.is_some() || replaces(request.disposition)) {
+    if kind.is_dir() && name.stream.is_some() {
         return Err(NtStatus::INVALID_PARAMETER);
     }
     let mut attributes = request.file_attributes;

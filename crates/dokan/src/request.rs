@@ -7,7 +7,7 @@ use widestring::U16CStr;
 
 pub use flags::{AccessRights, CreateDisposition, CreateOptions, ShareAccess};
 
-use crate::{EntryKind, FileAttributes, OperationInfo, SecurityContext};
+use crate::{EntryKind, FileAttributes, NtStatus, OperationInfo, OperationResult, SecurityContext};
 
 /// The parameters of [`FileSystemHandler::create_file`].
 ///
@@ -37,6 +37,56 @@ pub struct CreateFileRequest<'a> {
 }
 
 impl CreateFileRequest<'_> {
+    /// Check that the request can open an object that exists.
+    ///
+    /// The function checks the [`disposition`](Self::disposition) and whether
+    /// the caller wants a file or a directory. The handler still checks the
+    /// access rights and attributes of the object. If
+    /// [`CreateDisposition::replaces_existing`] is true, the handler then
+    /// removes the content.
+    ///
+    /// For an alternate stream, pass [`EntryKind::File`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NtStatus::OBJECT_NAME_COLLISION`],
+    /// [`NtStatus::NOT_A_DIRECTORY`] or [`NtStatus::FILE_IS_A_DIRECTORY`] as
+    /// Windows expects, and [`NtStatus::INVALID_PARAMETER`] for the replacement
+    /// of a directory.
+    pub fn check_existing(&self, kind: EntryKind) -> OperationResult<()> {
+        let wants = |option| self.options.contains(option);
+        if self.disposition == CreateDisposition::Create {
+            Err(NtStatus::OBJECT_NAME_COLLISION)
+        } else if kind.is_dir() && wants(CreateOptions::NON_DIRECTORY_FILE) {
+            Err(NtStatus::FILE_IS_A_DIRECTORY)
+        } else if !kind.is_dir() && wants(CreateOptions::DIRECTORY_FILE) {
+            Err(NtStatus::NOT_A_DIRECTORY)
+        } else if kind.is_dir() && self.disposition.replaces_existing() {
+            Err(NtStatus::INVALID_PARAMETER)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Return the kind of the object to create, if no object exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NtStatus::OBJECT_NAME_NOT_FOUND`] if the request only opens
+    /// objects that exist, and [`NtStatus::INVALID_PARAMETER`] for a directory
+    /// with a disposition that is only valid for files.
+    pub fn check_missing(&self) -> OperationResult<EntryKind> {
+        if !self.disposition.creates_missing() {
+            Err(NtStatus::OBJECT_NAME_NOT_FOUND)
+        } else if !self.options.contains(CreateOptions::DIRECTORY_FILE) {
+            Ok(EntryKind::File)
+        } else if self.disposition.replaces_existing() {
+            Err(NtStatus::INVALID_PARAMETER)
+        } else {
+            Ok(EntryKind::Directory)
+        }
+    }
+
     /// Convert the parameters to those of `CreateFileW`.
     #[must_use]
     pub fn to_win32(&self) -> Win32CreateFlags {

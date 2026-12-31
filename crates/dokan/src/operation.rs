@@ -10,11 +10,14 @@ use std::{
 };
 
 use dokan_sys::{
-    DOKAN_FILE_INFO, DOKAN_OPTIONS, DokanOpenRequestorToken, DokanResetTimeout, PDOKAN_FILE_INFO,
+    DOKAN_FILE_INFO, DOKAN_OPTIONS, DokanOpenRequestorToken, DokanResetTimeout, LPCWSTR,
+    PDOKAN_FILE_INFO,
 };
 use widestring::U16CStr;
 
-use crate::{MountFlags, NtStatus, OperationResult, RequestError, mount::duration_millis};
+use crate::{
+    MountFlags, NtStatus, OperationResult, RequestError, callbacks::Shared, mount::duration_millis,
+};
 
 /// `INVALID_HANDLE_VALUE` of Windows.
 const INVALID_HANDLE: *mut c_void = ptr::without_provenance_mut(usize::MAX);
@@ -56,15 +59,15 @@ impl OperationInfo<'_> {
         unsafe { &*self.record().DokanOptions }
     }
 
-    /// Return the handler of the volume.
+    /// Return what the callbacks of the volume share.
     ///
     /// # Safety
     ///
     /// `H` is the type of the handler of the volume.
-    pub(crate) unsafe fn handler<H>(&self) -> &H {
-        // SAFETY: `GlobalContext` holds the address of the handler, which the
+    pub(crate) unsafe fn shared<H>(&self) -> &Shared<H> {
+        // SAFETY: `GlobalContext` holds the address of this value, which the
         // state of the mount owns. The caller ensures the type.
-        unsafe { &*(self.options().GlobalContext as *const H) }
+        unsafe { &*(self.options().GlobalContext as *const Shared<H>) }
     }
 
     /// Return the context that the handler gave for the open file.
@@ -272,13 +275,21 @@ impl fmt::Debug for OperationInfo<'_> {
 /// `C` is the [`Context`](crate::FileSystemHandler::Context) that the handler
 /// returned for the file.
 pub struct OpenFile<'a, C> {
-    path: &'a U16CStr,
+    // The length is unknown until a handler asks for the path. Most requests
+    // to read and write do not need it.
+    path: LPCWSTR,
     context: &'a C,
     info: &'a OperationInfo<'a>,
 }
 
 impl<'a, C> OpenFile<'a, C> {
-    pub(crate) fn new(path: &'a U16CStr, context: &'a C, info: &'a OperationInfo<'a>) -> Self {
+    /// Take the arguments of a call.
+    ///
+    /// # Safety
+    ///
+    /// `path` is a terminated text that does not change during `'a`.
+    #[expect(unsafe_code, reason = "Dokany passes the path as a pointer")]
+    pub(crate) unsafe fn new(path: LPCWSTR, context: &'a C, info: &'a OperationInfo<'a>) -> Self {
         Self {
             path,
             context,
@@ -291,8 +302,10 @@ impl<'a, C> OpenFile<'a, C> {
     /// The path starts at the root of the volume with a backslash. It does not
     /// change after a rename, so prefer the [`context`](Self::context).
     #[must_use]
-    pub const fn path(&self) -> &'a U16CStr {
-        self.path
+    #[expect(unsafe_code, reason = "Dokany passes the path as a pointer")]
+    pub fn path(&self) -> &'a U16CStr {
+        // SAFETY: See `new`.
+        unsafe { U16CStr::from_ptr_str(self.path) }
     }
 
     /// Return the value that
@@ -318,7 +331,7 @@ impl<'a, C> OpenFile<'a, C> {
 impl<C> fmt::Debug for OpenFile<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OpenFile")
-            .field("path", &self.path)
+            .field("path", &self.path())
             .field("info", &self.info)
             .finish_non_exhaustive()
     }

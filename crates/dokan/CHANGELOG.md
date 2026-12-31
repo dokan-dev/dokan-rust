@@ -15,10 +15,13 @@ The API changes in many places. The
 
 ### Added
 
-- `MountedVolume::wait`, `unmount` and `is_mounted`, and `VolumeHandle::is_mounted`.
+- `MountedVolume::wait`, `wait_timeout`, `unmount`, `is_mounted` and `mount_point`, and
+  `VolumeHandle::unmount`, `is_mounted` and `mount_point`.
 - `OpenFile`, which holds the path, the context and the request of a callback.
 - `From<std::io::Error>` for `NtStatus`, so `?` works in a callback, and more constants.
-- `CreateFileRequest::to_win32`.
+- `CreateFileRequest::to_win32`, and `check_existing` and `check_missing` for the usual checks of an
+  open request.
+- Default values for `FileInfo`, and `FindData::new`.
 - `RequestError`, and more values of `MountError`.
 - A `Debug` implementation for each public type, and a new export of the `widestring` crate.
 - Support for `aarch64-pc-windows-msvc`.
@@ -30,8 +33,14 @@ The API changes in many places. The
   `MountedVolume::wait` for that. The type has a new name, so old code fails to compile.
 - `MountOptions` is a builder with a `mount` function. `FileSystemMounter` is gone.
 - Each callback gets one `OpenFile` in place of three arguments.
-- `set_delete_pending` takes the place of `delete_file` and `delete_directory`. As before, `cleanup`
-  removes the file.
+- `check_delete` takes the place of `delete_file` and `delete_directory`. As before, `cleanup` removes
+  the file.
+- `read_file` gets a `ReadBuffer`. It counts the bytes, and it does not set the buffer to zero first
+  for data that is in memory.
+- `FileTimes` holds the three times of a file.
+- Mount points and the paths of notifications can be `&str`.
+- The crate sets the attributes `NORMAL` and `DIRECTORY` where Windows needs them.
+- The fillers ignore entries that do not fit, so a handler does not have to check each call.
 - Offsets and sizes are `u64`, and numbers of bytes are `usize`. `WritePosition` states a write at
   the end of the file.
 - `NtStatus` holds the constants of the `status` module.
@@ -52,8 +61,11 @@ The API changes in many places. The
 - Pass `replace_if_existing = true` to `FileSystemHandler::move_file` for each nonzero value of the
   driver. A POSIX rename that replaces a file sends 3, so programs such as Git got "file exists". The
   other `BOOL` results of Dokany also count as true for each nonzero value.
-- Soundness: `read_file` got a reference to uninitialized memory. The buffer now holds zeros. A
-  handler that reported too many bytes also sent old memory of the process to the caller.
+- Soundness: `read_file` got a reference to uninitialized memory. A handler that reported too many
+  bytes also sent old memory of the process to the caller.
+- `ACCESS_DENIED` from `create_file` refuses each request. If the caller asked for the right to remove
+  the file, Dokany opened the parent directory in its place, and a removal could hit the directory
+  ([#14](https://github.com/dokan-dev/dokan-rust/issues/14)).
 - Soundness: a call of `shutdown` without its `init` freed the native library below a mounted volume.
 - Soundness: a move of the mounted state ended the validity of the pointers that Dokany holds, under
   the aliasing rules of Rust.

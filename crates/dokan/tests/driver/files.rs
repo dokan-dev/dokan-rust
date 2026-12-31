@@ -11,7 +11,7 @@ use dokan_sys::win32::{
     FILE_WRITE_THROUGH,
 };
 use windows_sys::Win32::{
-    Foundation::ERROR_INTERNAL_ERROR,
+    Foundation::{ERROR_ACCESS_DENIED, ERROR_INTERNAL_ERROR},
     Storage::FileSystem::{FILE_ALL_ACCESS, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ},
 };
 
@@ -85,10 +85,7 @@ fn can_read_from_and_write_to_file() {
 fn can_delete_file() {
     with_test_drive(|context| {
         win32::delete_file("Z:\\test_delete_file").unwrap();
-        assert_eq!(
-            context.signal(),
-            HandlerSignal::SetDeletePending(false, true)
-        );
+        assert_eq!(context.signal(), HandlerSignal::CheckDelete(false));
     });
 }
 
@@ -96,10 +93,7 @@ fn can_delete_file() {
 fn can_delete_directory() {
     with_test_drive(|context| {
         win32::remove_directory("Z:\\test_delete_directory").unwrap();
-        assert_eq!(
-            context.signal(),
-            HandlerSignal::SetDeletePending(true, true)
-        );
+        assert_eq!(context.signal(), HandlerSignal::CheckDelete(true));
     });
 }
 
@@ -170,5 +164,17 @@ fn can_lock_unlock_file() {
 fn can_reset_timeout() {
     with_test_drive(|_| {
         open_without_access("Z:\\test_reset_timeout").unwrap();
+    });
+}
+
+/// After `ACCESS_DENIED`, Dokany opens the parent directory and uses it as the
+/// file. The removal would then hit the parent.
+#[test]
+fn a_denied_open_for_a_removal_does_not_open_the_parent() {
+    with_test_drive(|_| {
+        for path in ["Z:\\test_denied", "Z:\\test_find_files\\test_denied"] {
+            let error = win32::open_to_delete(path).unwrap_err();
+            assert!(has_code(&error, ERROR_ACCESS_DENIED), "{error}");
+        }
     });
 }

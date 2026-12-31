@@ -12,10 +12,11 @@ use std::{
 use dokan_sys::{BOOL, DOKAN_FILE_INFO, DOKAN_IO_SECURITY_CONTEXT, DOKAN_OPTIONS, FILETIME};
 use widestring::{U16CStr, u16cstr};
 
-use super::Callbacks;
+use super::{Callbacks, Shared};
 use crate::{
-    CreateFileRequest, CreatedFile, EntryKind, FileSystemHandler, FileTimeOperation, NtStatus,
-    OpenFile, OperationResult, WritePosition,
+    AccessRights, CreateDisposition, CreateFileRequest, CreateOptions, CreatedFile, EntryKind,
+    FileAttributes, FileSystemHandler, FileTimeOperation, FileTimes, NtStatus, OpenFile,
+    OperationInfo, OperationResult, ReadBuffer, SecurityContext, ShareAccess, WritePosition,
 };
 
 const PATH: &U16CStr = u16cstr!("\\file");
@@ -42,8 +43,11 @@ impl FileSystemHandler for Recorder {
 
     fn create_file(
         &self,
-        _request: &CreateFileRequest<'_>,
+        request: &CreateFileRequest<'_>,
     ) -> OperationResult<CreatedFile<Context>> {
+        if request.path != PATH {
+            return Err(NtStatus::ACCESS_DENIED);
+        }
         let context = Context(Arc::clone(&self.dropped));
         Ok(CreatedFile::existing(context, EntryKind::File))
     }
@@ -56,11 +60,14 @@ impl FileSystemHandler for Recorder {
         &self,
         _file: &OpenFile<'_, Context>,
         offset: u64,
-        buffer: &mut [u8],
-    ) -> OperationResult<usize> {
-        assert!(buffer.iter().all(|byte| *byte == 0));
-        // The offset selects the count, which can be larger than the buffer.
-        Ok(usize::try_from(offset).expect("the tests use small offsets"))
+        buffer: &mut ReadBuffer<'_>,
+    ) -> OperationResult<()> {
+        buffer.fill_with(|bytes| {
+            assert!(bytes.iter().all(|byte| *byte == 0));
+            // The offset selects the count, which can be larger than the buffer.
+            usize::try_from(offset).map_err(|_| NtStatus::INVALID_PARAMETER)
+        })?;
+        Ok(())
     }
 
     fn write_file(
@@ -76,24 +83,13 @@ impl FileSystemHandler for Recorder {
     fn set_file_time(
         &self,
         _file: &OpenFile<'_, Context>,
-        _creation_time: FileTimeOperation,
-        _last_access_time: FileTimeOperation,
-        _last_write_time: FileTimeOperation,
+        _times: &FileTimes<FileTimeOperation>,
     ) -> OperationResult<()> {
         Ok(())
     }
 
-    fn set_delete_pending(
-        &self,
-        file: &OpenFile<'_, Context>,
-        delete: bool,
-    ) -> OperationResult<()> {
-        assert_eq!(file.info().delete_pending(), delete);
-        if delete {
-            Err(NtStatus::CANNOT_DELETE)
-        } else {
-            Ok(())
-        }
+    fn check_delete(&self, _file: &OpenFile<'_, Context>) -> OperationResult<()> {
+        Err(NtStatus::CANNOT_DELETE)
     }
 
     fn move_file(
@@ -109,7 +105,7 @@ impl FileSystemHandler for Recorder {
 
 /// The records that Dokany owns during a call.
 struct Native {
-    handler: Arc<Recorder>,
+    shared: Arc<Shared<Recorder>>,
     options: Box<DOKAN_OPTIONS>,
     info: DOKAN_FILE_INFO,
 }
@@ -117,7 +113,7 @@ struct Native {
 #[expect(unsafe_code, reason = "the tests call the C functions")]
 impl Native {
     fn new() -> Self {
-        let handler = Arc::<Recorder>::default();
+        let shared = Arc::new(Shared::new(Recorder::default()));
         // SAFETY: Both records hold only integers, arrays and raw pointers, so
         // zero bytes are valid.
         let (mut options, info) = unsafe {
@@ -126,9 +122,9 @@ impl Native {
                 MaybeUninit::<DOKAN_FILE_INFO>::zeroed().assume_init(),
             )
         };
-        options.GlobalContext = Arc::as_ptr(&handler) as u64;
+        options.GlobalContext = Arc::as_ptr(&shared) as u64;
         Self {
-            handler,
+            shared,
             options,
             info,
         }
@@ -141,16 +137,21 @@ impl Native {
     }
 
     fn create(&mut self, disposition: u32) -> i32 {
+        self.open(PATH, disposition, 0)
+    }
+
+    fn open(&mut self, path: &U16CStr, disposition: u32, desired_access: u32) -> i32 {
         // SAFETY: The record holds only integers and raw pointers.
         let mut security: DOKAN_IO_SECURITY_CONTEXT =
             unsafe { MaybeUninit::zeroed().assume_init() };
+        security.DesiredAccess = desired_access;
         // SAFETY: Each pointer is valid for the call, and `info` names the
         // handler of this type.
         unsafe {
             Callbacks::<Recorder>::create_file(
-                PATH.as_ptr(),
+                path.as_ptr(),
                 &raw mut security,
-                0,
+                desired_access,
                 0,
                 0,
                 disposition,
@@ -245,7 +246,7 @@ fn a_rename_replaces_for_each_nonzero_flag() {
         assert_eq!(native.rename(flag), NtStatus::SUCCESS.into_raw());
     }
     assert_eq!(
-        *native.handler.replaced.lock().unwrap(),
+        *native.shared.handler.replaced.lock().unwrap(),
         [false, true, true, true]
     );
     native.close();
@@ -254,7 +255,7 @@ fn a_rename_replaces_for_each_nonzero_flag() {
 #[test]
 fn a_context_is_dropped_once_also_after_a_panic() {
     let mut native = Native::new();
-    let dropped = Arc::clone(&native.handler.dropped);
+    let dropped = Arc::clone(&native.shared.handler.dropped);
     assert_eq!(native.create(1), NtStatus::SUCCESS.into_raw());
     // A second create on the same file object replaces the context.
     assert_eq!(native.create(1), NtStatus::SUCCESS.into_raw());
@@ -322,7 +323,7 @@ fn a_write_states_its_position() {
     native.info.WriteToEndOfFile = 1;
     assert_eq!(native.write(-1), NtStatus::SUCCESS.into_raw());
     assert_eq!(
-        *native.handler.written.lock().unwrap(),
+        *native.shared.handler.written.lock().unwrap(),
         [WritePosition::At(7), WritePosition::End]
     );
     native.close();
@@ -336,4 +337,81 @@ fn a_removal_can_be_requested_and_canceled() {
     native.info.DeletePending = 1;
     assert_eq!(native.delete(), [NtStatus::CANNOT_DELETE.into_raw(); 2]);
     native.close();
+}
+
+#[test]
+fn a_denied_open_for_a_removal_has_another_status() {
+    let other = u16cstr!("\\other");
+    for (access, expected) in [
+        (AccessRights::READ_DATA, NtStatus::ACCESS_DENIED),
+        (AccessRights::DELETE, NtStatus::CANNOT_DELETE),
+        (
+            AccessRights::DELETE | AccessRights::READ_DATA,
+            NtStatus::CANNOT_DELETE,
+        ),
+    ] {
+        let status = Native::new().open(other, 1, access.bits());
+        assert_eq!(status, expected.into_raw(), "{access:?}");
+    }
+}
+
+#[test]
+#[expect(unsafe_code, reason = "the test makes the records of a call")]
+fn a_request_states_what_it_can_open_and_create() {
+    use CreateDisposition as D;
+    use EntryKind::{Directory, File};
+
+    let mut native = Native::new();
+    // SAFETY: The record holds only integers and raw pointers.
+    let security: DOKAN_IO_SECURITY_CONTEXT = unsafe { MaybeUninit::zeroed().assume_init() };
+    // SAFETY: The record is valid, and only this test uses it.
+    let info = unsafe { OperationInfo::new(native.info()) };
+    let request = |disposition, options| CreateFileRequest {
+        path: PATH,
+        security: SecurityContext::new(&security),
+        desired_access: AccessRights::empty(),
+        file_attributes: FileAttributes::empty(),
+        share_access: ShareAccess::empty(),
+        disposition,
+        options,
+        info: &info,
+    };
+    let any = CreateOptions::empty();
+    let directory = CreateOptions::DIRECTORY_FILE;
+    let not_directory = CreateOptions::NON_DIRECTORY_FILE;
+
+    for (disposition, options, kind, expected) in [
+        (D::Open, any, File, Ok(())),
+        (D::Open, any, Directory, Ok(())),
+        (D::Open, directory, Directory, Ok(())),
+        (D::Open, directory, File, Err(NtStatus::NOT_A_DIRECTORY)),
+        (
+            D::Open,
+            not_directory,
+            Directory,
+            Err(NtStatus::FILE_IS_A_DIRECTORY),
+        ),
+        (D::Create, any, File, Err(NtStatus::OBJECT_NAME_COLLISION)),
+        (D::OverwriteIf, any, File, Ok(())),
+        (
+            D::Supersede,
+            any,
+            Directory,
+            Err(NtStatus::INVALID_PARAMETER),
+        ),
+    ] {
+        let found = request(disposition, options).check_existing(kind);
+        assert_eq!(found, expected, "{disposition:?} {options:?} {kind:?}");
+    }
+    for (disposition, options, expected) in [
+        (D::Open, any, Err(NtStatus::OBJECT_NAME_NOT_FOUND)),
+        (D::Overwrite, any, Err(NtStatus::OBJECT_NAME_NOT_FOUND)),
+        (D::Create, any, Ok(File)),
+        (D::Supersede, any, Ok(File)),
+        (D::OpenIf, directory, Ok(Directory)),
+        (D::OverwriteIf, directory, Err(NtStatus::INVALID_PARAMETER)),
+    ] {
+        let found = request(disposition, options).check_missing();
+        assert_eq!(found, expected, "{disposition:?} {options:?}");
+    }
 }

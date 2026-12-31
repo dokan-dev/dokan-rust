@@ -16,8 +16,7 @@ mod security;
 use std::error::Error;
 
 use clap::Parser;
-use dokan::{MountFlags, MountOptions, unmount};
-use widestring::U16CString;
+use dokan::{MountFlags, MountOptions};
 
 use crate::handler::MemFs;
 
@@ -47,15 +46,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     flags.set(MountFlags::REMOVABLE, arguments.removable);
 
-    let mount_point = U16CString::from_str(&arguments.mount_point)?;
     let volume = MountOptions::new()
         .flags(flags)
         .single_thread(arguments.single_thread)
-        .mount(MemFs::new()?, &mount_point)?;
+        .mount(MemFs::new()?, &arguments.mount_point)?;
     println!("Mounted. Press Ctrl+C to unmount.");
 
+    let handle = volume.handle();
     ctrlc::set_handler(move || {
-        if let Err(error) = unmount(&mount_point) {
+        if let Err(error) = handle.unmount() {
             eprintln!("cannot unmount: {error}");
         }
     })?;

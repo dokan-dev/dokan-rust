@@ -59,25 +59,6 @@ impl fmt::Display for FillDataError {
 
 impl Error for FillDataError {}
 
-/// Whether Dokany takes more entries.
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
-#[must_use = "stop the enumeration when the buffer is full"]
-pub enum FillDataStatus {
-    /// Dokany took the entry.
-    Continue,
-    /// The buffer of the caller is full. Dokany did not take the entry, and
-    /// takes no more.
-    BufferFull,
-}
-
-impl FillDataStatus {
-    /// Return whether the buffer of the caller is full.
-    #[must_use]
-    pub const fn is_full(self) -> bool {
-        matches!(self, Self::BufferFull)
-    }
-}
-
 /// A function of Dokany that takes entries, and its argument.
 struct RawFiller<T, A, R> {
     callback: unsafe extern "system" fn(*mut T, A) -> R,
@@ -88,40 +69,37 @@ struct RawFiller<T, A, R> {
 
 impl<T, A: Copy, R> RawFiller<T, A, R> {
     #[expect(unsafe_code, reason = "Dokany passes the function as a pointer")]
-    fn push(&mut self, data: &impl ToRawStruct<T>) -> Result<FillDataStatus, FillDataError> {
+    fn push(&mut self, data: &impl ToRawStruct<T>) -> Result<(), FillDataError> {
         if self.full {
-            return Ok(FillDataStatus::BufferFull);
+            return Ok(());
         }
         let mut raw = data.to_raw_struct()?;
         // SAFETY: The function and its argument belong to the current call of
         // Dokany, see `new` of the two fillers. Dokany copies the entry.
         let result = unsafe { (self.callback)(&raw mut raw, self.argument) };
         self.full = !(self.accepted)(result);
-        Ok(if self.full {
-            FillDataStatus::BufferFull
-        } else {
-            FillDataStatus::Continue
-        })
+        Ok(())
     }
 
     fn fill<D: ToRawStruct<T>>(
         &mut self,
         entries: impl IntoIterator<Item = D>,
-    ) -> Result<FillDataStatus, FillDataError> {
+    ) -> Result<(), FillDataError> {
         for entry in entries {
-            if self.push(&entry)?.is_full() {
-                return Ok(FillDataStatus::BufferFull);
+            if self.full {
+                break;
             }
+            self.push(&entry)?;
         }
-        Ok(FillDataStatus::Continue)
+        Ok(())
     }
 }
 
 /// Takes the entries of a directory.
 ///
-/// Stop when a function returns [`FillDataStatus::BufferFull`]. Each later
-/// entry has the same result. This crate then tells Windows that there are more
-/// entries.
+/// Windows can take fewer entries than there are. This crate then ignores the
+/// others and tells Windows that there are more. A handler can stop early when
+/// [`is_full`](Self::is_full) is true.
 pub struct DirectoryFiller<'a> {
     raw: RawFiller<WIN32_FIND_DATAW, PDOKAN_FILE_INFO, c_int>,
     _callback: PhantomData<&'a mut ()>,
@@ -147,7 +125,9 @@ impl DirectoryFiller<'_> {
         })
     }
 
-    pub(crate) const fn is_full(&self) -> bool {
+    /// Return whether Windows takes no more.
+    #[must_use]
+    pub const fn is_full(&self) -> bool {
         self.raw.full
     }
 
@@ -157,7 +137,7 @@ impl DirectoryFiller<'_> {
     ///
     /// Returns a [`FillDataError`] if Windows cannot represent the entry. The
     /// filler can take more entries after that.
-    pub fn push(&mut self, data: &FindData<'_>) -> Result<FillDataStatus, FillDataError> {
+    pub fn push(&mut self, data: &FindData<'_>) -> Result<(), FillDataError> {
         self.raw.push(data)
     }
 
@@ -170,7 +150,7 @@ impl DirectoryFiller<'_> {
     pub fn fill<'a>(
         &mut self,
         entries: impl IntoIterator<Item = FindData<'a>>,
-    ) -> Result<FillDataStatus, FillDataError> {
+    ) -> Result<(), FillDataError> {
         self.raw.fill(entries)
     }
 }
@@ -185,9 +165,9 @@ impl fmt::Debug for DirectoryFiller<'_> {
 
 /// Takes the streams of a file.
 ///
-/// Stop when a function returns [`FillDataStatus::BufferFull`]. Each later
-/// stream has the same result. This crate then tells Windows that there are more
-/// streams.
+/// Windows can take fewer streams than there are. This crate then ignores the
+/// others and tells Windows that there are more. A handler can stop early when
+/// [`is_full`](Self::is_full) is true.
 pub struct StreamFiller<'a> {
     raw: RawFiller<WIN32_FIND_STREAM_DATA, PVOID, BOOL>,
     _callback: PhantomData<&'a mut ()>,
@@ -213,7 +193,9 @@ impl StreamFiller<'_> {
         })
     }
 
-    pub(crate) const fn is_full(&self) -> bool {
+    /// Return whether Windows takes no more.
+    #[must_use]
+    pub const fn is_full(&self) -> bool {
         self.raw.full
     }
 
@@ -223,7 +205,7 @@ impl StreamFiller<'_> {
     ///
     /// Returns a [`FillDataError`] if Windows cannot represent the stream. The
     /// filler can take more streams after that.
-    pub fn push(&mut self, data: &FindStreamData<'_>) -> Result<FillDataStatus, FillDataError> {
+    pub fn push(&mut self, data: &FindStreamData<'_>) -> Result<(), FillDataError> {
         self.raw.push(data)
     }
 
@@ -236,7 +218,7 @@ impl StreamFiller<'_> {
     pub fn fill<'a>(
         &mut self,
         streams: impl IntoIterator<Item = FindStreamData<'a>>,
-    ) -> Result<FillDataStatus, FillDataError> {
+    ) -> Result<(), FillDataError> {
         self.raw.fill(streams)
     }
 }

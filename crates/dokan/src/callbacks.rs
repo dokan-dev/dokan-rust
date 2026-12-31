@@ -11,14 +11,14 @@
 //! - Each buffer has the length that the call states. The content of an output
 //!   buffer can be uninitialized.
 //! - `info` points to a record that only this call uses. `DokanOptions` points
-//!   to the options of the mount, so `GlobalContext` is the handler.
+//!   to the options of the mount, so `GlobalContext` is the [`Shared`] value.
 //! - `Context` is zero, or the value that `create_file` stored for this file.
 //!   `close_file` is the last call that gets it.
 
 mod buffer;
 mod guard;
 
-use std::marker::PhantomData;
+use std::{marker::PhantomData, sync::OnceLock};
 
 use dokan_sys::{
     ACCESS_MASK, BOOL, DOKAN_OPERATIONS, DWORD, FILETIME, LONGLONG, LPBY_HANDLE_FILE_INFORMATION,
@@ -26,16 +26,32 @@ use dokan_sys::{
     PDOKAN_IO_SECURITY_CONTEXT, PFillFindData, PFillFindStreamData, PSECURITY_DESCRIPTOR,
     PSECURITY_INFORMATION, PULONG, PULONGLONG, PVOID, ULONG,
 };
-use widestring::U16CStr;
+use widestring::{U16CStr, U16CString};
 
-use buffer::{check_count, check_filled, input, output, store};
+use buffer::{check_count, check_filled, input, output, store, uninit};
 
 use crate::{
     AccessRights, CreateDisposition, CreateFileRequest, CreateOptions, DirectoryFiller,
-    FileAttributes, FileSystemHandler, FileTimeOperation, NtStatus, OpenFile, OperationInfo,
-    OperationResult, SecurityContext, SecurityInformation, ShareAccess, StreamFiller,
-    WritePosition,
+    FileAttributes, FileSystemHandler, FileTimeOperation, FileTimes, NtStatus, OpenFile,
+    OperationInfo, OperationResult, ReadBuffer, SecurityContext, SecurityInformation, ShareAccess,
+    StreamFiller, WritePosition,
 };
+
+/// What the callbacks of one volume share.
+pub(crate) struct Shared<H> {
+    pub(crate) handler: H,
+    /// The mount point that Dokany used. It can choose another drive letter.
+    pub(crate) mount_point: OnceLock<U16CString>,
+}
+
+impl<H> Shared<H> {
+    pub(crate) const fn new(handler: H) -> Self {
+        Self {
+            handler,
+            mount_point: OnceLock::new(),
+        }
+    }
+}
 
 /// The C functions for one type of handler.
 pub(crate) struct Callbacks<H>(PhantomData<H>);
@@ -83,11 +99,14 @@ impl<H: FileSystemHandler> Callbacks<H> {
     ) -> NTSTATUS {
         guard::status(|| {
             // SAFETY: The caller passes the arguments of the current call.
-            let (path, info) = unsafe { (U16CStr::from_ptr_str(path), OperationInfo::new(info)) };
+            let info = unsafe { OperationInfo::new(info) };
             // SAFETY: The table of `H` is only in a mount with a handler of
             // this type.
-            let (handler, context) = unsafe { (info.handler::<H>(), info.context()?) };
-            operation(handler, &OpenFile::new(path, context, &info))
+            let (shared, context) = unsafe { (info.shared::<H>(), info.context()?) };
+            // SAFETY: The path is an argument of the current call.
+            operation(&shared.handler, &unsafe {
+                OpenFile::new(path, context, &info)
+            })
         })
     }
 
@@ -133,7 +152,7 @@ impl<H: FileSystemHandler> Callbacks<H> {
             let info = unsafe { OperationInfo::new(info) };
             // SAFETY: The table of `H` is only in a mount with a handler of
             // this type.
-            operation(unsafe { info.handler::<H>() }, &info)
+            operation(unsafe { &info.shared::<H>().handler }, &info)
         })
     }
 
@@ -163,7 +182,8 @@ impl<H: FileSystemHandler> Callbacks<H> {
             let disposition = CreateDisposition::try_from(disposition)
                 .map_err(|_| NtStatus::INVALID_PARAMETER)?;
             // SAFETY: As above.
-            let handler = unsafe { info.handler::<H>() };
+            let handler = unsafe { &info.shared::<H>().handler };
+            let deletes = security.desired_access().contains(AccessRights::DELETE);
             let created = handler.create_file(&CreateFileRequest {
                 path,
                 security,
@@ -173,6 +193,12 @@ impl<H: FileSystemHandler> Callbacks<H> {
                 disposition,
                 options: CreateOptions::from_bits_retain(options),
                 info: &info,
+            });
+            // After ACCESS_DENIED for this right, Dokany opens the parent
+            // directory and uses its context for the file.
+            let created = created.map_err(|status| match status {
+                NtStatus::ACCESS_DENIED if deletes => NtStatus::CANNOT_DELETE,
+                status => status,
             })?;
             // SAFETY: As above.
             unsafe { info.set_context(created.context, created.kind.is_dir()) };
@@ -233,9 +259,9 @@ impl<H: FileSystemHandler> Callbacks<H> {
         let operation = |handler: &H, file: &OpenFile<'_, H::Context>| {
             let offset = unsigned(offset)?;
             // SAFETY: Dokany gives the buffer and its length to this call.
-            let buffer = unsafe { output(buffer.cast::<u8>(), buffer_length) }?;
-            let count = handler.read_file(file, offset, buffer)?;
-            let count = check_count(count, buffer_length)?;
+            let mut buffer = ReadBuffer::new(unsafe { uninit(buffer.cast(), buffer_length) }?);
+            handler.read_file(file, offset, &mut buffer)?;
+            let count = check_count(buffer.filled(), buffer_length)?;
             // SAFETY: Dokany passes a valid pointer for the count.
             unsafe { read_length.write(count) };
             Ok(())
@@ -284,9 +310,13 @@ impl<H: FileSystemHandler> Callbacks<H> {
         info: PDOKAN_FILE_INFO,
     ) -> NTSTATUS {
         let operation = |handler: &H, file: &OpenFile<'_, H::Context>| {
-            let file = handler.file_information(file)?;
+            let mut info = handler.file_information(file)?;
+            info.attributes.set(
+                FileAttributes::DIRECTORY,
+                file.is_dir() || info.attributes.contains(FileAttributes::DIRECTORY),
+            );
             // SAFETY: Dokany passes a valid pointer for the record.
-            unsafe { buffer.write(file.to_raw_struct()) };
+            unsafe { buffer.write(info.to_raw_struct()) };
             Ok(())
         };
         // SAFETY: The arguments are those of the current call.
@@ -340,14 +370,16 @@ impl<H: FileSystemHandler> Callbacks<H> {
     ) -> NTSTATUS {
         let operation = |handler: &H, file: &OpenFile<'_, H::Context>| {
             // SAFETY: Dokany passes null or a valid pointer for each time.
-            let times = unsafe { [creation.as_ref(), last_access.as_ref(), last_write.as_ref()] };
-            let [creation, last_access, last_write] = times.map(FileTimeOperation::from_raw);
-            handler.set_file_time(
-                file,
-                creation.ok_or(NtStatus::INVALID_PARAMETER)?,
-                last_access.ok_or(NtStatus::INVALID_PARAMETER)?,
-                last_write.ok_or(NtStatus::INVALID_PARAMETER)?,
-            )
+            let [creation, last_access, last_write] =
+                unsafe { [creation.as_ref(), last_access.as_ref(), last_write.as_ref()] };
+            let convert =
+                |time| FileTimeOperation::from_raw(time).ok_or(NtStatus::INVALID_PARAMETER);
+            let times = FileTimes {
+                creation: convert(creation)?,
+                last_access: convert(last_access)?,
+                last_write: convert(last_write)?,
+            };
+            handler.set_file_time(file, &times)
         };
         // SAFETY: The arguments are those of the current call.
         unsafe { Self::on_file(path, info, operation) }
@@ -355,12 +387,12 @@ impl<H: FileSystemHandler> Callbacks<H> {
 
     unsafe extern "system" fn delete_file(path: LPCWSTR, info: PDOKAN_FILE_INFO) -> NTSTATUS {
         // SAFETY: The arguments are those of the current call.
-        unsafe { Self::on_file(path, info, set_delete_pending) }
+        unsafe { Self::on_file(path, info, check_delete) }
     }
 
     unsafe extern "system" fn delete_directory(path: LPCWSTR, info: PDOKAN_FILE_INFO) -> NTSTATUS {
         // SAFETY: The arguments are those of the current call.
-        unsafe { Self::on_file(path, info, set_delete_pending) }
+        unsafe { Self::on_file(path, info, check_delete) }
     }
 
     unsafe extern "system" fn move_file(
@@ -491,14 +523,19 @@ impl<H: FileSystemHandler> Callbacks<H> {
     }
 
     unsafe extern "system" fn mounted(mount_point: LPCWSTR, info: PDOKAN_FILE_INFO) -> NTSTATUS {
-        let operation = |handler: &H, info: &OperationInfo<'_>| {
-            // SAFETY: Dokany passes a NUL-terminated mount point.
-            let mount_point = unsafe { U16CStr::from_ptr_str(mount_point) };
-            handler.mounted(mount_point, info);
+        guard::status(|| {
+            // SAFETY: Both are arguments of the current call, and the mount
+            // point is terminated.
+            let (mount_point, info) =
+                unsafe { (U16CStr::from_ptr_str(mount_point), OperationInfo::new(info)) };
+            // SAFETY: The table of `H` is only in a mount with a handler of
+            // this type.
+            let shared = unsafe { info.shared::<H>() };
+            // Dokany calls this function one time.
+            let _ = shared.mount_point.set(mount_point.to_owned());
+            shared.handler.mounted(mount_point, &info);
             Ok(())
-        };
-        // SAFETY: `info` is the argument of the current call.
-        unsafe { Self::on_volume(info, operation) }
+        })
     }
 
     unsafe extern "system" fn unmounted(info: PDOKAN_FILE_INFO) -> NTSTATUS {
@@ -580,11 +617,16 @@ impl<H: FileSystemHandler> Callbacks<H> {
 }
 
 /// Handle both functions of Dokany that request or cancel a removal.
-fn set_delete_pending<H: FileSystemHandler>(
+fn check_delete<H: FileSystemHandler>(
     handler: &H,
     file: &OpenFile<'_, H::Context>,
 ) -> OperationResult<()> {
-    handler.set_delete_pending(file, file.info().delete_pending())
+    if file.info().delete_pending() {
+        handler.check_delete(file)
+    } else {
+        // The driver forgets the request.
+        Ok(())
+    }
 }
 
 /// Convert an offset or a size, which cannot be negative.

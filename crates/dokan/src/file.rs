@@ -2,12 +2,10 @@
 
 mod time;
 
-use std::time::SystemTime;
-
 use bitflags::bitflags;
 use dokan_sys::win32::BY_HANDLE_FILE_INFORMATION;
 
-pub use time::FileTimeOperation;
+pub use time::{FileTimeOperation, FileTimes};
 pub(crate) use time::{split, to_filetime};
 
 /// Whether an object is a file or a directory.
@@ -74,27 +72,56 @@ bitflags! {
     }
 }
 
+impl FileAttributes {
+    /// Return the bits for Windows, which needs `NORMAL` alone or not at all.
+    pub(crate) const fn to_raw(self) -> u32 {
+        match self.difference(Self::NORMAL).bits() {
+            0 => Self::NORMAL.bits(),
+            bits => bits,
+        }
+    }
+}
+
 /// The attributes, the times and the size of a file.
 ///
 /// [`FileSystemHandler::file_information`](crate::FileSystemHandler::file_information)
-/// returns it.
+/// returns it. State only the fields that the file system knows:
+///
+/// ```
+/// use dokan::FileInfo;
+///
+/// let info = FileInfo {
+///     size: 42,
+///     ..FileInfo::default()
+/// };
+/// assert_eq!(info.number_of_links, 1);
+/// ```
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub struct FileInfo {
-    /// Attributes. A directory needs [`FileAttributes::DIRECTORY`], and a file
-    /// without another attribute needs [`FileAttributes::NORMAL`].
+    /// Attributes. This crate adds [`FileAttributes::NORMAL`] where Windows
+    /// needs it, and [`FileAttributes::DIRECTORY`] for an open directory.
     pub attributes: FileAttributes,
-    /// Time of the creation. Windows cannot represent a time before 1601.
-    pub creation_time: SystemTime,
-    /// Time of the last access.
-    pub last_access_time: SystemTime,
-    /// Time of the last write.
-    pub last_write_time: SystemTime,
+    /// Times. Windows cannot represent a time before 1601.
+    pub times: FileTimes,
     /// Size of the content in bytes.
     pub size: u64,
     /// Number of hard links.
     pub number_of_links: u32,
-    /// Number that identifies the file on the volume.
+    /// Number that identifies the file on the volume, or zero.
     pub file_index: u64,
+}
+
+/// An empty file with one link and without attributes.
+impl Default for FileInfo {
+    fn default() -> Self {
+        Self {
+            attributes: FileAttributes::empty(),
+            times: FileTimes::default(),
+            size: 0,
+            number_of_links: 1,
+            file_index: 0,
+        }
+    }
 }
 
 impl FileInfo {
@@ -102,10 +129,10 @@ impl FileInfo {
         let (file_size_low, file_size_high) = split(self.size);
         let (file_index_low, file_index_high) = split(self.file_index);
         BY_HANDLE_FILE_INFORMATION {
-            dwFileAttributes: self.attributes.bits(),
-            ftCreationTime: to_filetime(self.creation_time),
-            ftLastAccessTime: to_filetime(self.last_access_time),
-            ftLastWriteTime: to_filetime(self.last_write_time),
+            dwFileAttributes: self.attributes.to_raw(),
+            ftCreationTime: to_filetime(self.times.creation),
+            ftLastAccessTime: to_filetime(self.times.last_access),
+            ftLastWriteTime: to_filetime(self.times.last_write),
             dwVolumeSerialNumber: 0,
             nFileSizeHigh: file_size_high,
             nFileSizeLow: file_size_low,
@@ -118,28 +145,37 @@ impl FileInfo {
 
 #[cfg(test)]
 mod tests {
-    use std::time::UNIX_EPOCH;
-
     use super::*;
 
     #[test]
     fn splits_large_file_sizes_and_indexes_into_raw_words() {
         let raw = FileInfo {
-            attributes: FileAttributes::ARCHIVE,
-            creation_time: UNIX_EPOCH,
-            last_access_time: UNIX_EPOCH,
-            last_write_time: UNIX_EPOCH,
             size: 0xFEDC_BA98_7654_3210,
             number_of_links: 7,
             file_index: 0x0123_4567_89AB_CDEF,
+            ..FileInfo::default()
         }
         .to_raw_struct();
 
-        assert_eq!(raw.dwFileAttributes, FileAttributes::ARCHIVE.bits());
         assert_eq!(raw.nFileSizeHigh, 0xFEDC_BA98);
         assert_eq!(raw.nFileSizeLow, 0x7654_3210);
         assert_eq!(raw.nNumberOfLinks, 7);
         assert_eq!(raw.nFileIndexHigh, 0x0123_4567);
         assert_eq!(raw.nFileIndexLow, 0x89AB_CDEF);
+    }
+
+    #[test]
+    fn normal_is_the_only_attribute_or_none() {
+        for (attributes, expected) in [
+            (FileAttributes::empty(), FileAttributes::NORMAL),
+            (FileAttributes::NORMAL, FileAttributes::NORMAL),
+            (FileAttributes::HIDDEN, FileAttributes::HIDDEN),
+            (
+                FileAttributes::NORMAL | FileAttributes::DIRECTORY,
+                FileAttributes::DIRECTORY,
+            ),
+        ] {
+            assert_eq!(attributes.to_raw(), expected.bits());
+        }
     }
 }

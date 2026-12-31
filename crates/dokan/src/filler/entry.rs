@@ -1,7 +1,5 @@
 //! The records of one entry and of one stream.
 
-use std::time::SystemTime;
-
 use dokan_sys::{
     LARGE_INTEGER,
     win32::{WIN32_FIND_DATAW, WIN32_FIND_STREAM_DATA},
@@ -9,7 +7,7 @@ use dokan_sys::{
 
 use super::FillDataError;
 use crate::{
-    FileAttributes, WideStringRef,
+    FileAttributes, FileInfo, FileTimes, WideStringRef,
     file::{split, to_filetime},
 };
 
@@ -26,16 +24,28 @@ pub(super) trait ToRawStruct<T> {
 pub struct FindData<'a> {
     /// Attributes. A directory needs [`FileAttributes::DIRECTORY`].
     pub attributes: FileAttributes,
-    /// Time of the creation.
-    pub creation_time: SystemTime,
-    /// Time of the last access.
-    pub last_access_time: SystemTime,
-    /// Time of the last write.
-    pub last_write_time: SystemTime,
+    /// Times. Windows cannot represent a time before 1601.
+    pub times: FileTimes,
     /// Size of the content in bytes.
     pub size: u64,
     /// Name in the directory, without a path.
     pub name: WideStringRef<'a>,
+}
+
+impl<'a> FindData<'a> {
+    /// Use what [`file_information`](crate::FileSystemHandler::file_information)
+    /// returns for the same file.
+    ///
+    /// A directory needs [`FileAttributes::DIRECTORY`] here.
+    #[must_use]
+    pub fn new(name: impl Into<WideStringRef<'a>>, info: &FileInfo) -> Self {
+        Self {
+            attributes: info.attributes,
+            times: info.times,
+            size: info.size,
+            name: name.into(),
+        }
+    }
 }
 
 impl ToRawStruct<WIN32_FIND_DATAW> for FindData<'_> {
@@ -44,10 +54,10 @@ impl ToRawStruct<WIN32_FIND_DATAW> for FindData<'_> {
         let mut name = [0; MAX_PATH];
         self.name.copy_exact(&mut name)?;
         Ok(WIN32_FIND_DATAW {
-            dwFileAttributes: self.attributes.bits(),
-            ftCreationTime: to_filetime(self.creation_time),
-            ftLastAccessTime: to_filetime(self.last_access_time),
-            ftLastWriteTime: to_filetime(self.last_write_time),
+            dwFileAttributes: self.attributes.to_raw(),
+            ftCreationTime: to_filetime(self.times.creation),
+            ftLastAccessTime: to_filetime(self.times.last_access),
+            ftLastWriteTime: to_filetime(self.times.last_write),
             nFileSizeHigh: size_high,
             nFileSizeLow: size_low,
             dwReserved0: 0,

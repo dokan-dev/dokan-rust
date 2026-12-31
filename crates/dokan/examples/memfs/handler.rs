@@ -8,9 +8,9 @@ use std::{
 
 use dokan::{
     CreateFileRequest, CreatedFile, DirectoryFiller, DiskSpace, EntryKind, FileAttributes,
-    FileInfo, FileSystemHandler, FileTimeOperation, FindData, FindStreamData, NtStatus, OpenFile,
-    OperationInfo, OperationResult, SecurityInformation, StreamFiller, VolumeFeatures, VolumeInfo,
-    WritePosition,
+    FileInfo, FileSystemHandler, FileTimeOperation, FileTimes, FindData, FindStreamData, NtStatus,
+    OpenFile, OperationInfo, OperationResult, ReadBuffer, SecurityInformation, StreamFiller,
+    VolumeFeatures, VolumeInfo, WritePosition,
 };
 use widestring::{U16CStr, U16String, u16str};
 
@@ -62,7 +62,7 @@ fn remove(handle: &Handle) -> OperationResult<()> {
     let mut siblings = parent.children()?.write().unwrap();
     if let Node::Directory(children) = &handle.entry.node {
         // Another program can create a file after the check of
-        // `set_delete_pending`. Keep the directory then.
+        // `check_delete`. Keep the directory then.
         if !children.read().unwrap().is_empty() {
             return Err(NtStatus::DIRECTORY_NOT_EMPTY);
         }
@@ -93,7 +93,7 @@ impl FileSystemHandler for MemFs {
     }
 
     fn cleanup(&self, file: &File<'_>) {
-        // `set_delete_pending` only checked the removal. It happens here, when
+        // `check_delete` only checked the removal. It happens here, when
         // the last handle closes.
         if file.info().delete_pending() {
             if let Err(status) = remove(file.context()) {
@@ -102,15 +102,15 @@ impl FileSystemHandler for MemFs {
         }
     }
 
-    fn read_file(&self, file: &File<'_>, offset: u64, buffer: &mut [u8]) -> OperationResult<usize> {
+    fn read_file(
+        &self,
+        file: &File<'_>,
+        offset: u64,
+        buffer: &mut ReadBuffer<'_>,
+    ) -> OperationResult<()> {
         let data = file.context().data()?;
-        let data = data.read().unwrap();
-        let start = usize::try_from(offset)
-            .unwrap_or(usize::MAX)
-            .min(data.len());
-        let len = buffer.len().min(data.len() - start);
-        buffer[..len].copy_from_slice(&data[start..start + len]);
-        Ok(len)
+        buffer.copy_from(&data.read().unwrap(), offset);
+        Ok(())
     }
 
     fn write_file(
@@ -150,25 +150,13 @@ impl FileSystemHandler for MemFs {
 
     fn file_information(&self, file: &File<'_>) -> OperationResult<FileInfo> {
         let handle = file.context();
-        let stream = handle.stream.read().unwrap().clone();
-        let stat = handle.entry.stat.read().unwrap();
-        let (attributes, size) = match stream {
+        let mut info = handle.entry.info();
+        if let Some(stream) = &*handle.stream.read().unwrap() {
             // A stream of a directory is a file.
-            Some(stream) if stat.attributes.is_empty() => {
-                (FileAttributes::NORMAL, stream.read().unwrap().len() as u64)
-            }
-            Some(stream) => (stat.attributes, stream.read().unwrap().len() as u64),
-            None => (handle.entry.attributes(&stat), handle.entry.size()),
-        };
-        Ok(FileInfo {
-            attributes,
-            creation_time: stat.created,
-            last_access_time: stat.accessed,
-            last_write_time: stat.written,
-            size,
-            number_of_links: 1,
-            file_index: handle.entry.id,
-        })
+            info.attributes.remove(FileAttributes::DIRECTORY);
+            info.size = stream.read().unwrap().len() as u64;
+        }
+        Ok(info)
     }
 
     fn find_files(
@@ -177,20 +165,8 @@ impl FileSystemHandler for MemFs {
         filler: &mut DirectoryFiller<'_>,
     ) -> OperationResult<()> {
         let children = directory.context().entry.children()?.read().unwrap();
-        for (name, child) in children.iter() {
-            let stat = child.stat.read().unwrap();
-            let status = filler.push(&FindData {
-                attributes: child.attributes(&stat),
-                creation_time: stat.created,
-                last_access_time: stat.accessed,
-                last_write_time: stat.written,
-                size: child.size(),
-                name: (&name.0).into(),
-            })?;
-            if status.is_full() {
-                break;
-            }
-        }
+        let entries = children.iter();
+        filler.fill(entries.map(|(name, child)| FindData::new(&name.0, &child.info())))?;
         Ok(())
     }
 
@@ -210,29 +186,29 @@ impl FileSystemHandler for MemFs {
     fn set_file_time(
         &self,
         file: &File<'_>,
-        creation_time: FileTimeOperation,
-        last_access_time: FileTimeOperation,
-        last_write_time: FileTimeOperation,
+        times: &FileTimes<FileTimeOperation>,
     ) -> OperationResult<()> {
         let handle = file.context();
         let mut automatic = handle.automatic.lock().unwrap();
         let mut stat = handle.entry.stat.write().unwrap();
+        let current = &mut stat.times;
         // No operation changes the time of the creation by itself.
-        Handle::change_time(creation_time, &mut stat.created, &mut false);
+        Handle::change_time(times.creation, &mut current.creation, &mut false);
         Handle::change_time(
-            last_access_time,
-            &mut stat.accessed,
+            times.last_access,
+            &mut current.last_access,
             &mut automatic.accessed,
         );
-        Handle::change_time(last_write_time, &mut stat.written, &mut automatic.written);
+        Handle::change_time(
+            times.last_write,
+            &mut current.last_write,
+            &mut automatic.written,
+        );
         Ok(())
     }
 
-    fn set_delete_pending(&self, file: &File<'_>, delete: bool) -> OperationResult<()> {
-        // The driver keeps the request. `cleanup` removes the object.
-        if !delete {
-            return Ok(());
-        }
+    fn check_delete(&self, file: &File<'_>) -> OperationResult<()> {
+        // `cleanup` removes the object.
         let handle = file.context();
         let stat = handle.entry.stat.read().unwrap();
         if stat.is_read_only() {
@@ -327,32 +303,26 @@ impl FileSystemHandler for MemFs {
     ) -> OperationResult<()> {
         let mut stat = file.context().entry.stat.write().unwrap();
         stat.security.set(parts, descriptor)?;
-        stat.accessed = SystemTime::now();
+        stat.times.last_access = SystemTime::now();
         Ok(())
     }
 
     fn find_streams(&self, file: &File<'_>, filler: &mut StreamFiller<'_>) -> OperationResult<()> {
         let entry = &file.context().entry;
         if !entry.is_dir() {
-            let status = filler.push(&FindStreamData {
+            filler.push(&FindStreamData {
                 size: entry.size(),
                 name: "::$DATA".into(),
             })?;
-            if status.is_full() {
-                return Ok(());
-            }
         }
         for (name, data) in &entry.stat.read().unwrap().streams {
             let mut full_name = U16String::from_str(":");
             full_name.push(&name.0);
             full_name.push(u16str!(":$DATA"));
-            let status = filler.push(&FindStreamData {
+            filler.push(&FindStreamData {
                 size: data.read().unwrap().len() as u64,
                 name: (&full_name).into(),
             })?;
-            if status.is_full() {
-                break;
-            }
         }
         Ok(())
     }

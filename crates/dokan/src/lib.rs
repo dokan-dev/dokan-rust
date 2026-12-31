@@ -10,18 +10,19 @@
 //! This volume has one file, `hello.txt`:
 //!
 //! ```no_run
-//! use std::time::UNIX_EPOCH;
-//!
 //! use dokan::{
-//!     CreateFileRequest, CreatedFile, DirectoryFiller, EntryKind, FileAttributes, FileInfo,
-//!     FileSystemHandler, FindData, MountFlags, MountOptions, NtStatus, OpenFile,
-//!     OperationResult,
+//!     CreateFileRequest, CreatedFile, DirectoryFiller, EntryKind, FileInfo, FileSystemHandler,
+//!     FindData, MountFlags, MountOptions, NtStatus, OpenFile, OperationResult, ReadBuffer,
 //! };
-//! use widestring::u16cstr;
 //!
 //! const CONTENT: &[u8] = b"Hello from Rust!";
 //!
 //! struct HelloFs;
+//!
+//! fn info(kind: EntryKind) -> FileInfo {
+//!     let size = if kind.is_dir() { 0 } else { CONTENT.len() as u64 };
+//!     FileInfo { size, ..FileInfo::default() }
+//! }
 //!
 //! impl FileSystemHandler for HelloFs {
 //!     // The state of an open file. This file system needs only its kind.
@@ -36,23 +37,12 @@
 //!             "\\hello.txt" => EntryKind::File,
 //!             _ => return Err(NtStatus::OBJECT_NAME_NOT_FOUND),
 //!         };
+//!         request.check_existing(kind)?;
 //!         Ok(CreatedFile::existing(kind, kind))
 //!     }
 //!
 //!     fn file_information(&self, file: &OpenFile<'_, EntryKind>) -> OperationResult<FileInfo> {
-//!         let (attributes, size) = match file.context() {
-//!             EntryKind::Directory => (FileAttributes::DIRECTORY, 0),
-//!             EntryKind::File => (FileAttributes::NORMAL, CONTENT.len() as u64),
-//!         };
-//!         Ok(FileInfo {
-//!             attributes,
-//!             creation_time: UNIX_EPOCH,
-//!             last_access_time: UNIX_EPOCH,
-//!             last_write_time: UNIX_EPOCH,
-//!             size,
-//!             number_of_links: 1,
-//!             file_index: size,
-//!         })
+//!         Ok(info(*file.context()))
 //!     }
 //!
 //!     fn find_files(
@@ -60,14 +50,7 @@
 //!         _directory: &OpenFile<'_, EntryKind>,
 //!         filler: &mut DirectoryFiller<'_>,
 //!     ) -> OperationResult<()> {
-//!         let _ = filler.push(&FindData {
-//!             attributes: FileAttributes::NORMAL,
-//!             creation_time: UNIX_EPOCH,
-//!             last_access_time: UNIX_EPOCH,
-//!             last_write_time: UNIX_EPOCH,
-//!             size: CONTENT.len() as u64,
-//!             name: "hello.txt".into(),
-//!         })?;
+//!         filler.push(&FindData::new("hello.txt", &info(EntryKind::File)))?;
 //!         Ok(())
 //!     }
 //!
@@ -75,19 +58,17 @@
 //!         &self,
 //!         _file: &OpenFile<'_, EntryKind>,
 //!         offset: u64,
-//!         buffer: &mut [u8],
-//!     ) -> OperationResult<usize> {
-//!         let start = usize::try_from(offset).unwrap_or(usize::MAX).min(CONTENT.len());
-//!         let len = buffer.len().min(CONTENT.len() - start);
-//!         buffer[..len].copy_from_slice(&CONTENT[start..start + len]);
-//!         Ok(len)
+//!         buffer: &mut ReadBuffer<'_>,
+//!     ) -> OperationResult<()> {
+//!         buffer.copy_from(CONTENT, offset);
+//!         Ok(())
 //!     }
 //! }
 //!
 //! fn main() -> Result<(), dokan::MountError> {
 //!     let volume = MountOptions::new()
 //!         .flags(MountFlags::WRITE_PROTECT)
-//!         .mount(HelloFs, u16cstr!("M:"))?;
+//!         .mount(HelloFs, "M:")?;
 //!     println!("Run `dokanctl /u M` to stop.");
 //!     volume.wait();
 //!     Ok(())
@@ -101,8 +82,9 @@
 //!
 //! [`MountOptions::mount`] returns a [`MountedVolume`]. A drop of this value
 //! unmounts the volume, and [`MountedVolume::wait`] serves it until someone else
-//! does. Another thread can call [`unmount`], and it can report changes through a
-//! [`VolumeHandle`].
+//! does. Another thread can unmount the volume and report changes through a
+//! [`VolumeHandle`]. The function [`unmount`] also ends a volume of another
+//! process.
 //!
 //! The crate starts the native library for the first volume and ends it after
 //! the last one. Dokany counts both calls. If a program also uses [`dokan-sys`],
@@ -142,6 +124,7 @@ mod handler;
 mod mount;
 mod operation;
 mod pattern;
+mod read;
 mod request;
 mod runtime;
 mod security;
@@ -158,14 +141,13 @@ pub use dokan_sys::{
 
 pub use crate::{
     error::RequestError,
-    file::{EntryKind, FileAttributes, FileInfo, FileTimeOperation},
-    filler::{
-        DirectoryFiller, FillDataError, FillDataStatus, FindData, FindStreamData, StreamFiller,
-    },
+    file::{EntryKind, FileAttributes, FileInfo, FileTimeOperation, FileTimes},
+    filler::{DirectoryFiller, FillDataError, FindData, FindStreamData, StreamFiller},
     handler::{FileSystemHandler, WritePosition},
     mount::{DeviceType, MountError, MountFlags, MountOptions, MountPoint, mount_points},
     operation::{OpenFile, OperationInfo},
     pattern::is_name_in_expression,
+    read::ReadBuffer,
     request::{
         AccessRights, CreateDisposition, CreateFileRequest, CreateOptions, CreatedFile,
         ShareAccess, Win32CreateFlags,

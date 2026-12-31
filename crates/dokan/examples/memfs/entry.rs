@@ -12,7 +12,9 @@ use std::{
     time::SystemTime,
 };
 
-use dokan::{EntryKind, FileAttributes, FileTimeOperation, NtStatus, OperationResult};
+use dokan::{
+    EntryKind, FileAttributes, FileInfo, FileTimeOperation, FileTimes, NtStatus, OperationResult,
+};
 
 use crate::{name::EntryName, security::SecurityDescriptor};
 
@@ -35,9 +37,7 @@ pub(crate) const SUPPORTED_ATTRIBUTES: FileAttributes = FileAttributes::ARCHIVE
 #[derive(Debug)]
 pub(crate) struct Stat {
     pub(crate) attributes: FileAttributes,
-    pub(crate) created: SystemTime,
-    pub(crate) accessed: SystemTime,
-    pub(crate) written: SystemTime,
+    pub(crate) times: FileTimes,
     pub(crate) security: SecurityDescriptor,
     /// The directory of the entry. The root has none.
     pub(crate) parent: Weak<Entry>,
@@ -52,8 +52,9 @@ impl Stat {
 
     /// Record a change of the content.
     pub(crate) fn touch(&mut self) {
-        self.written = SystemTime::now();
-        self.accessed = self.written;
+        let now = SystemTime::now();
+        self.times.last_write = now;
+        self.times.last_access = now;
     }
 }
 
@@ -81,7 +82,6 @@ impl Entry {
         security: SecurityDescriptor,
         parent: Weak<Self>,
     ) -> Self {
-        let now = SystemTime::now();
         Self {
             id,
             node: match kind {
@@ -90,9 +90,7 @@ impl Entry {
             },
             stat: RwLock::new(Stat {
                 attributes: attributes & SUPPORTED_ATTRIBUTES,
-                created: now,
-                accessed: now,
-                written: now,
+                times: FileTimes::same(SystemTime::now()),
                 security,
                 parent,
                 streams: HashMap::new(),
@@ -124,14 +122,17 @@ impl Entry {
         }
     }
 
-    /// Return the attributes for Windows.
-    pub(crate) fn attributes(&self, stat: &Stat) -> FileAttributes {
-        if self.is_dir() {
-            stat.attributes | FileAttributes::DIRECTORY
-        } else if stat.attributes.is_empty() {
-            FileAttributes::NORMAL
-        } else {
-            stat.attributes
+    /// Return the information about the normal content.
+    pub(crate) fn info(&self) -> FileInfo {
+        let stat = self.stat.read().unwrap();
+        let mut attributes = stat.attributes;
+        attributes.set(FileAttributes::DIRECTORY, self.is_dir());
+        FileInfo {
+            attributes,
+            times: stat.times,
+            size: self.size(),
+            file_index: self.id,
+            ..FileInfo::default()
         }
     }
 }
@@ -183,7 +184,7 @@ impl Handle {
     /// Record an access through the handle.
     pub(crate) fn update_accessed(&self) {
         if self.automatic.lock().unwrap().accessed {
-            self.entry.stat.write().unwrap().accessed = SystemTime::now();
+            self.entry.stat.write().unwrap().times.last_access = SystemTime::now();
         }
     }
 
@@ -194,10 +195,10 @@ impl Handle {
         let mut stat = self.entry.stat.write().unwrap();
         stat.attributes |= FileAttributes::ARCHIVE;
         if automatic.accessed {
-            stat.accessed = now;
+            stat.times.last_access = now;
         }
         if automatic.written {
-            stat.written = now;
+            stat.times.last_write = now;
         }
     }
 

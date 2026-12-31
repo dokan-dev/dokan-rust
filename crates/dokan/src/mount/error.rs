@@ -27,6 +27,8 @@ pub enum MountError {
     /// The loaded library or the driver has another version than
     /// [`WRAPPER_VERSION`](crate::WRAPPER_VERSION).
     Version,
+    /// The UNC name holds a NUL.
+    UncName,
     /// The security descriptor of the volume has more than 16 KiB.
     SecurityDescriptorTooLarge,
     /// A value that this crate does not know.
@@ -58,6 +60,7 @@ impl fmt::Display for MountError {
             Self::Mount => "the mount point is not available, or another volume uses it",
             Self::MountPoint => "the mount point is not valid",
             Self::Version => "the Dokany library or its driver has an incompatible version",
+            Self::UncName => "the UNC name holds a NUL",
             Self::SecurityDescriptorTooLarge => {
                 "the security descriptor of the volume is larger than 16 KiB"
             }

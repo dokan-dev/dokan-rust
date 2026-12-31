@@ -7,6 +7,7 @@ use std::{
         mpsc,
     },
     thread,
+    time::Duration,
 };
 
 use dokan::{
@@ -90,7 +91,7 @@ fn invalid_mount_point_fails() {
         return;
     }
     let (sender, _signals) = mpsc::sync_channel(1);
-    let result = MountOptions::new().mount(TestHandler::new(sender), wide("0"));
+    let result = MountOptions::new().mount(TestHandler::new(sender), "0");
     assert_eq!(result.unwrap_err(), MountError::Mount);
 }
 
@@ -102,15 +103,17 @@ fn a_volume_serves_until_an_unmount() {
     let _guard = lock_drives();
     let (sender, signals) = mpsc::sync_channel(16);
     let volume = MountOptions::new()
-        .mount(TestHandler::new(sender), wide("Y:\\"))
+        .mount(TestHandler::new(sender), "Y:\\")
         .unwrap();
     let handle = volume.handle();
+    assert!(!volume.wait_timeout(Duration::from_millis(10)));
     let server = thread::spawn(move || volume.wait());
     assert!(handle.is_mounted());
-    unmount(wide("Y:\\")).unwrap();
+    unmount("Y:\\").unwrap();
     server.join().unwrap();
+    assert_eq!(handle.unmount(), Err(RequestError::NotMounted));
     assert_eq!(
-        handle.notify_updated(wide("\\file")),
+        handle.notify_updated("\\file"),
         Err(RequestError::NotMounted)
     );
     assert!(
@@ -118,6 +121,24 @@ fn a_volume_serves_until_an_unmount() {
             .iter()
             .any(|signal| signal == HandlerSignal::Unmounted)
     );
+}
+
+#[test]
+fn a_handle_unmounts_its_volume() {
+    if !has_driver() {
+        return;
+    }
+    let _guard = lock_drives();
+    let (sender, _signals) = mpsc::sync_channel(16);
+    let volume = MountOptions::new()
+        .mount(TestHandler::new(sender), "Y:")
+        .unwrap();
+    assert_eq!(volume.mount_point().to_string_lossy(), "Y:");
+    let handle = volume.handle();
+    let stopper = thread::spawn(move || handle.unmount());
+    assert!(volume.wait_timeout(Duration::from_secs(30)));
+    stopper.join().unwrap().unwrap();
+    assert!(!volume.is_mounted());
 }
 
 /// A handler that can notify its own volume, and that reports its drop.
@@ -148,7 +169,7 @@ fn a_handler_with_a_handle_of_its_volume_is_dropped() {
         _volume: Arc::clone(&own_handle),
         dropped: Arc::clone(&dropped),
     };
-    let volume = MountOptions::new().mount(handler, wide("Y:\\")).unwrap();
+    let volume = MountOptions::new().mount(handler, "Y:\\").unwrap();
     let handle = volume.handle();
     own_handle.set(volume.handle()).unwrap();
     assert!(!dropped.load(Ordering::SeqCst));
@@ -156,7 +177,7 @@ fn a_handler_with_a_handle_of_its_volume_is_dropped() {
     volume.unmount();
     assert!(dropped.load(Ordering::SeqCst));
     assert_eq!(
-        handle.notify_updated(wide("\\file")),
+        handle.notify_updated("\\file"),
         Err(RequestError::NotMounted)
     );
 }

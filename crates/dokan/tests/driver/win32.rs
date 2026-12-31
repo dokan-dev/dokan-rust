@@ -20,7 +20,7 @@ use windows_sys::{
             INVALID_HANDLE_VALUE, MAX_PATH,
         },
         Storage::FileSystem::{
-            BY_HANDLE_FILE_INFORMATION, DeleteFileW, FILE_ATTRIBUTE_NORMAL, FILE_BEGIN,
+            BY_HANDLE_FILE_INFORMATION, DELETE, DeleteFileW, FILE_ATTRIBUTE_NORMAL, FILE_BEGIN,
             FILE_FLAG_WRITE_THROUGH, FILE_SHARE_READ, FindClose, FindFirstFileW, FindFirstStreamW,
             FindNextFileW, FindNextStreamW, FindStreamInfoStandard, GetDiskFreeSpaceExW,
             GetFileInformationByHandle, GetVolumeInformationW, LockFile, MOVEFILE_REPLACE_EXISTING,
@@ -114,6 +114,11 @@ pub(crate) fn open_file(path: &str) -> File {
 /// Open an existing file without an access right.
 pub(crate) fn open_without_access(path: &str) -> io::Result<File> {
     OpenOptions::new().access_mode(0).share_mode(0).open(path)
+}
+
+/// Open an object with only the right to remove it.
+pub(crate) fn open_to_delete(path: &str) -> io::Result<File> {
+    OpenOptions::new().access_mode(DELETE).open(path)
 }
 
 #[expect(unsafe_code, reason = "std does not give the raw record")]

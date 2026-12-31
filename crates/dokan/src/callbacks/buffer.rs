@@ -1,6 +1,6 @@
 //! The buffers and output values of a call.
 
-use std::slice;
+use std::{mem::MaybeUninit, slice};
 
 use crate::{NtStatus, OperationResult};
 
@@ -39,30 +39,43 @@ pub(super) unsafe fn input<'a>(buffer: *const u8, length: u32) -> OperationResul
     Ok(unsafe { slice::from_raw_parts(buffer, length as usize) })
 }
 
-/// Take a buffer that the handler fills. The function sets it to zero.
-///
-/// Dokany does not initialize the buffer of a read. A reference to
-/// uninitialized memory is undefined behavior. The zeros also keep the old
-/// content of the heap from a caller when a handler reports too many bytes.
+/// Take a buffer that this crate fills, without a change of its content.
 ///
 /// # Safety
 ///
 /// If `length` is not zero and `buffer` is not null, `buffer` is valid for
-/// reads and writes of `length` elements. Nothing else uses it during `'a`. A
-/// `T` of zero bytes is valid.
+/// writes of `length` elements. Nothing else uses it during `'a`.
 #[expect(unsafe_code, reason = "the C interface passes a pointer and a length")]
-pub(super) unsafe fn output<'a, T>(buffer: *mut T, length: u32) -> OperationResult<&'a mut [T]> {
+pub(super) unsafe fn uninit<'a, T>(
+    buffer: *mut T,
+    length: u32,
+) -> OperationResult<&'a mut [MaybeUninit<T>]> {
     if length == 0 {
         return Ok(&mut []);
     }
     if buffer.is_null() {
         return Err(NtStatus::INVALID_PARAMETER);
     }
-    // SAFETY: The pointer is not null, and the caller ensures the rest. The
-    // elements are initialized before the slice exists.
+    // SAFETY: The pointer is not null, and the caller ensures the rest.
+    Ok(unsafe { slice::from_raw_parts_mut(buffer.cast(), length as usize) })
+}
+
+/// Take a buffer that the handler fills. The function sets it to zero.
+///
+/// Dokany does not initialize each buffer, and a reference to uninitialized
+/// memory is undefined behavior.
+///
+/// # Safety
+///
+/// As for [`uninit`]. A `T` of zero bytes is valid.
+#[expect(unsafe_code, reason = "the C interface passes a pointer and a length")]
+pub(super) unsafe fn output<'a, T>(buffer: *mut T, length: u32) -> OperationResult<&'a mut [T]> {
+    // SAFETY: The caller ensures the same.
+    let buffer = unsafe { uninit(buffer, length) }?;
+    // SAFETY: The elements are initialized before the slice exists.
     Ok(unsafe {
-        buffer.write_bytes(0, length as usize);
-        slice::from_raw_parts_mut(buffer, length as usize)
+        buffer.as_mut_ptr().write_bytes(0, buffer.len());
+        slice::from_raw_parts_mut(buffer.as_mut_ptr().cast(), buffer.len())
     })
 }
 

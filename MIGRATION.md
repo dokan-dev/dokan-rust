@@ -59,6 +59,19 @@ volume and ends it after the last one. No other function needs it.
 | `FileSystemMountError::from(i32)` | removed. An unknown code is `MountError::Unknown(code)`. |
 | `unmount(…) -> bool` | `unmount(…) -> Result<(), RequestError>` |
 
+`mount`, `unmount` and the notifications take `&str` or UTF-16 text, so `"M:"` works. To stop a volume,
+for example for Ctrl+C, call `unmount` of its handle:
+
+```rust
+let volume = MountOptions::new().mount(handler, "M:")?;
+let handle = volume.handle();
+ctrlc::set_handler(move || drop(handle.unmount()))?;
+volume.wait();
+```
+
+`MountedVolume::wait_timeout` waits for a limited time, and `mount_point` returns the drive letter that
+Windows chose.
+
 ## Handler
 
 The trait has no lifetime parameters (they went away in 0.4), and the handler and its `Context` are
@@ -81,8 +94,8 @@ fn read_file(
     &self,
     file: &OpenFile<'_, Self::Context>, // file.path(), file.context(), file.info()
     offset: u64,
-    buffer: &mut [u8],
-) -> OperationResult<usize>;
+    buffer: &mut ReadBuffer<'_>,
+) -> OperationResult<()>;
 ```
 
 | 0.3.1 and 0.4.0 | 0.5 |
@@ -90,9 +103,12 @@ fn read_file(
 | `create_file` with eight arguments (0.3) | `create_file(&CreateFileRequest<'_>)` |
 | `CreateFileRequest<'_, Self>`, field `operation` (0.4) | `CreateFileRequest<'_>`, field `info` |
 | `CreateFileInfo { context, is_dir, new_file_created }` | `CreatedFile::new(context, kind)` or `CreatedFile::existing(context, kind)` |
-| `delete_file`, `delete_directory` | `set_delete_pending(file, delete)` |
+| `delete_file`, `delete_directory` | `check_delete(file)` |
 | `write_file` with `offset: i64` and `info.write_to_eof()` | `write_file` with a `WritePosition` |
-| `read_file` and `write_file` return `u32` | return `usize` |
+| `read_file` fills a slice and returns `u32` | fills a `ReadBuffer` |
+| `write_file` returns `u32` | returns `usize` |
+| `set_file_time` with three times | `set_file_time(file, &FileTimes<FileTimeOperation>)` |
+| `creation_time`, `last_access_time`, `last_write_time` of `FileInfo` and `FindData` | `times: FileTimes` |
 | `set_end_of_file`, `set_allocation_size`, `lock_file`, `unlock_file` with `i64` | with `u64` |
 | `get_file_information` | `file_information` |
 | `get_disk_free_space`, `DiskSpaceInfo { byte_count, free_byte_count, available_byte_count }` | `disk_space`, `DiskSpace { total, free, available }` |
@@ -120,13 +136,10 @@ fn delete_directory(
     Ok(())
 }
 
-// 0.5. `file.is_dir()` tells a directory from a file.
-fn set_delete_pending(
-    &self,
-    file: &OpenFile<'_, Self::Context>,
-    delete: bool,
-) -> OperationResult<()> {
-    if delete && !file.context().is_empty() {
+// 0.5. `file.is_dir()` tells a directory from a file. The crate handles the
+// cancellation of a request.
+fn check_delete(&self, file: &OpenFile<'_, Self::Context>) -> OperationResult<()> {
+    if !file.context().is_empty() {
         return Err(NtStatus::DIRECTORY_NOT_EMPTY);
     }
     Ok(())
@@ -139,6 +152,31 @@ fn cleanup(&self, file: &OpenFile<'_, Self::Context>) {
     }
 }
 ```
+
+### Read a file
+
+`ReadBuffer` counts the bytes, and it does not set the buffer to zero for data that is in memory:
+
+```rust
+// Content in memory.
+buffer.copy_from(&self.content, offset);
+// A function that reads to a slice, here `FileExt::seek_read`.
+buffer.fill_with(|bytes| self.file.seek_read(bytes, offset))?;
+```
+
+### Open a file
+
+`CreateFileRequest::check_existing(kind)` and `check_missing()` do the checks that each file system
+needs, with the status that Windows expects. A handler can now return `NtStatus::ACCESS_DENIED` for
+each request. Before, Dokany opened the parent directory after this status if the caller asked for the
+right to remove the file, and a removal could hit the directory. If your handler has a workaround for
+that, remove it.
+
+### Attributes
+
+Return only the attributes that you know. The crate adds `FileAttributes::NORMAL` where Windows needs
+it, and `FileAttributes::DIRECTORY` for an open directory. `FileInfo` has a default value, and
+`FindData::new(name, &info)` uses the same information for a list.
 
 ### Information about a request
 
@@ -164,9 +202,7 @@ a `DirectoryFiller` or a `StreamFiller`:
 fill_find_data(&FindData { attributes, file_name: name.to_ucstring(), .. })?;
 
 // 0.5
-if filler.push(&FindData { attributes, name: name.into(), .. })?.is_full() {
-    return Ok(());
-}
+filler.push(&FindData { attributes, name: name.into(), .. })?;
 ```
 
 | 0.3.1 and 0.4.0 | 0.5 |
@@ -174,9 +210,9 @@ if filler.push(&FindData { attributes, name: name.into(), .. })?.is_full() {
 | `FindData::file_name: U16CString` (0.3) | `FindData::name: WideStringRef`, from UTF-8 or UTF-16 |
 | `FindData::file_size`, `FileInfo::file_size` | `size`, as in `FindStreamData` |
 | `FindStreamData::size: i64` | `u64` |
-| `FillDataError::BufferFull` (0.3) | `FillDataStatus::BufferFull`, which is not an error |
+| `FillDataError::BufferFull` (0.3), `FillDataStatus` (0.4) | removed. The filler ignores entries that do not fit. Use `is_full` to stop early. |
 | `FillDataError::EmbeddedNull` (0.4) | `FillDataError::EmbeddedNul` |
-| `FillDataResult` | `Result<FillDataStatus, FillDataError>` |
+| `FillDataResult` | `Result<(), FillDataError>` |
 
 ## Errors
 
@@ -211,7 +247,7 @@ drive letter goes away, and a volume that is mounted on a directory works too.
 notify_rename(&instance, u16cstr!("M:\\a"), u16cstr!("M:\\b"), false, true);
 
 // 0.5
-handle.notify_renamed(u16cstr!("\\a"), u16cstr!("\\b"), EntryKind::File)?;
+handle.notify_renamed("\\a", "\\b", EntryKind::File)?;
 ```
 
 | 0.3.1 and 0.4.0 | 0.5 |

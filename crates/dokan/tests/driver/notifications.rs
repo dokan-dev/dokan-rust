@@ -8,7 +8,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 use crate::{
     harness::{MOUNT_POINT, with_test_drive},
-    win32::{DirectoryChanges, wide},
+    win32::DirectoryChanges,
 };
 
 #[test]
@@ -29,17 +29,15 @@ fn can_notify() {
         let volume = context.handle();
         let file = EntryKind::File;
 
-        volume.notify_created(wide("\\created"), file).unwrap();
+        volume.notify_created("\\created", file).unwrap();
         expect(&[(FILE_ACTION_ADDED, "created")]);
-        volume.notify_removed(wide("\\removed"), file).unwrap();
+        volume.notify_removed("\\removed", file).unwrap();
         expect(&[(FILE_ACTION_REMOVED, "removed")]);
-        volume.notify_updated(wide("\\updated")).unwrap();
+        volume.notify_updated("\\updated").unwrap();
         expect(&[(FILE_ACTION_MODIFIED, "updated")]);
-        volume.notify_xattr_updated(wide("\\xattr")).unwrap();
+        volume.notify_xattr_updated("\\xattr").unwrap();
         expect(&[(FILE_ACTION_MODIFIED, "xattr")]);
-        volume
-            .notify_renamed(wide("\\old"), wide("\\new"), file)
-            .unwrap();
+        volume.notify_renamed("\\old", "\\new", file).unwrap();
         expect(&[
             (FILE_ACTION_RENAMED_OLD_NAME, "old"),
             (FILE_ACTION_RENAMED_NEW_NAME, "new"),

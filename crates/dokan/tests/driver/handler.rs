@@ -10,9 +10,9 @@ use std::{
 
 use dokan::{
     CreateFileRequest, CreatedFile, DirectoryFiller, DiskSpace, EntryKind, FileAttributes,
-    FileInfo, FileSystemHandler, FileTimeOperation, FindData, FindStreamData, MountFlags, NtStatus,
-    OpenFile, OperationInfo, OperationResult, SecurityInformation, StreamFiller, VolumeFeatures,
-    VolumeInfo, WritePosition,
+    FileInfo, FileSystemHandler, FileTimeOperation, FileTimes, FindData, FindStreamData,
+    MountFlags, NtStatus, OpenFile, OperationInfo, OperationResult, ReadBuffer,
+    SecurityInformation, StreamFiller, VolumeFeatures, VolumeInfo, WritePosition,
 };
 use widestring::{U16CStr, U16CString};
 
@@ -62,9 +62,9 @@ pub(crate) enum HandlerSignal {
     FlushFileBuffers,
     FindFilesWithPattern(U16CString),
     SetFileAttributes(u32),
-    SetFileTime(FileTimeOperation, FileTimeOperation, FileTimeOperation),
-    /// Whether the object is a directory, and whether to remove it.
-    SetDeletePending(bool, bool),
+    SetFileTime(FileTimes<FileTimeOperation>),
+    /// Whether the object is a directory.
+    CheckDelete(bool),
     MoveFile(U16CString, bool),
     SetEndOfFile(u64),
     SetAllocationSize(u64),
@@ -84,6 +84,14 @@ pub(crate) struct TestHandler {
 impl TestHandler {
     pub(crate) fn new(tx: SyncSender<HandlerSignal>) -> Self {
         Self { tx }
+    }
+}
+
+fn test_times() -> FileTimes {
+    FileTimes {
+        creation: UNIX_EPOCH,
+        last_access: UNIX_EPOCH + Duration::from_secs(1),
+        last_write: UNIX_EPOCH + Duration::from_secs(2),
     }
 }
 
@@ -206,18 +214,16 @@ impl FileSystemHandler for TestHandler {
         &self,
         file: &OpenFile<'_, Self::Context>,
         offset: u64,
-        buffer: &mut [u8],
-    ) -> OperationResult<usize> {
+        buffer: &mut ReadBuffer<'_>,
+    ) -> OperationResult<()> {
         check_process(file)?;
         let path = file.path().to_string_lossy();
         if path == "\\test_file_io" {
-            let data = "test data".as_bytes();
-            assert!(data.len() <= buffer.len());
-            buffer[..data.len()].copy_from_slice(data);
             self.tx
-                .send(HandlerSignal::ReadFile(offset, buffer.len()))
+                .send(HandlerSignal::ReadFile(offset, buffer.capacity()))
                 .unwrap();
-            Ok(data.len())
+            assert_eq!(buffer.append(b"test data"), 9);
+            Ok(())
         } else {
             Err(NtStatus::ACCESS_DENIED)
         }
@@ -255,14 +261,9 @@ impl FileSystemHandler for TestHandler {
     fn file_information(&self, file: &OpenFile<'_, Self::Context>) -> OperationResult<FileInfo> {
         check_process(file)?;
         Ok(FileInfo {
-            attributes: if file.is_dir() {
-                FileAttributes::DIRECTORY
-            } else {
-                FileAttributes::NORMAL
-            },
-            creation_time: UNIX_EPOCH,
-            last_access_time: UNIX_EPOCH + Duration::from_secs(1),
-            last_write_time: UNIX_EPOCH + Duration::from_secs(2),
+            // The crate adds `DIRECTORY` and `NORMAL`.
+            attributes: FileAttributes::empty(),
+            times: test_times(),
             size: (1 << 32) + 2,
             number_of_links: 2,
             file_index: (2 << 32) + 3,
@@ -279,14 +280,11 @@ impl FileSystemHandler for TestHandler {
         match path.as_str() {
             "\\test_find_files" => filler
                 .push(&FindData {
-                    attributes: FileAttributes::NORMAL,
-                    creation_time: UNIX_EPOCH,
-                    last_access_time: UNIX_EPOCH + Duration::from_secs(1),
-                    last_write_time: UNIX_EPOCH + Duration::from_secs(2),
+                    attributes: FileAttributes::empty(),
+                    times: test_times(),
                     size: (1 << 32) + 2,
                     name: "test_inner_file".into(),
                 })
-                .map(|_| ())
                 .map_err(Into::into),
             _ => Err(NtStatus::ACCESS_DENIED),
         }
@@ -304,14 +302,12 @@ impl FileSystemHandler for TestHandler {
             "\\test_find_files" => Err(NtStatus::NOT_IMPLEMENTED),
             "\\test_find_files_with_pattern" => filler
                 .push(&FindData {
-                    attributes: FileAttributes::NORMAL,
-                    creation_time: UNIX_EPOCH,
-                    last_access_time: UNIX_EPOCH + Duration::from_secs(1),
-                    last_write_time: UNIX_EPOCH + Duration::from_secs(2),
+                    attributes: FileAttributes::empty(),
+                    times: test_times(),
                     size: (1 << 32) + 2,
                     name: "test_inner_file_with_pattern".into(),
                 })
-                .map(|_| {
+                .map(|()| {
                     self.tx
                         .send(HandlerSignal::FindFilesWithPattern(pattern.to_owned()))
                         .unwrap();
@@ -343,21 +339,13 @@ impl FileSystemHandler for TestHandler {
     fn set_file_time(
         &self,
         file: &OpenFile<'_, Self::Context>,
-        creation_time: FileTimeOperation,
-        last_access_time: FileTimeOperation,
-        last_write_time: FileTimeOperation,
+        times: &FileTimes<FileTimeOperation>,
     ) -> OperationResult<()> {
         check_process(file)?;
         let path = file.path().to_string_lossy();
         match path.as_str() {
             "\\test_set_file_time" => {
-                self.tx
-                    .send(HandlerSignal::SetFileTime(
-                        creation_time,
-                        last_access_time,
-                        last_write_time,
-                    ))
-                    .unwrap();
+                self.tx.send(HandlerSignal::SetFileTime(*times)).unwrap();
                 Ok(())
             }
             "\\test_set_file_attributes" => Ok(()),
@@ -365,16 +353,12 @@ impl FileSystemHandler for TestHandler {
         }
     }
 
-    fn set_delete_pending(
-        &self,
-        file: &OpenFile<'_, Self::Context>,
-        delete: bool,
-    ) -> OperationResult<()> {
+    fn check_delete(&self, file: &OpenFile<'_, Self::Context>) -> OperationResult<()> {
         check_process(file)?;
         match file.path().to_string_lossy().as_str() {
             "\\test_delete_file" | "\\test_delete_directory" => {
                 self.tx
-                    .send(HandlerSignal::SetDeletePending(file.is_dir(), delete))
+                    .send(HandlerSignal::CheckDelete(file.is_dir()))
                     .unwrap();
                 Ok(())
             }
@@ -571,7 +555,6 @@ impl FileSystemHandler for TestHandler {
                     size: 42,
                     name: "::$DATA".into(),
                 })
-                .map(|_| ())
                 .map_err(Into::into)
         } else {
             Err(NtStatus::ACCESS_DENIED)

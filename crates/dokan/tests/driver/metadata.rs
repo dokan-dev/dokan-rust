@@ -5,7 +5,7 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-use dokan::FileTimeOperation;
+use dokan::{FileTimeOperation, FileTimes};
 use windows_sys::Win32::{
     Foundation::FILETIME,
     Storage::FileSystem::{FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY},
@@ -114,20 +114,20 @@ fn can_set_file_time() {
         win32::set_file_time(&file, times).unwrap();
         assert_eq!(
             context.signal(),
-            HandlerSignal::SetFileTime(
-                FileTimeOperation::SetTime(UNIX_EPOCH),
-                FileTimeOperation::SetTime(UNIX_EPOCH + Duration::from_secs(1)),
-                FileTimeOperation::SetTime(UNIX_EPOCH + Duration::from_secs(2)),
-            )
+            HandlerSignal::SetFileTime(FileTimes {
+                creation: FileTimeOperation::SetTime(UNIX_EPOCH),
+                last_access: FileTimeOperation::SetTime(UNIX_EPOCH + Duration::from_secs(1)),
+                last_write: FileTimeOperation::SetTime(UNIX_EPOCH + Duration::from_secs(2)),
+            })
         );
         win32::set_file_time(&file, [0, u64::MAX, u64::MAX - 1]).unwrap();
         assert_eq!(
             context.signal(),
-            HandlerSignal::SetFileTime(
-                FileTimeOperation::DontChange,
-                FileTimeOperation::DisableUpdate,
-                FileTimeOperation::ResumeUpdate,
-            )
+            HandlerSignal::SetFileTime(FileTimes {
+                creation: FileTimeOperation::DontChange,
+                last_access: FileTimeOperation::DisableUpdate,
+                last_write: FileTimeOperation::ResumeUpdate,
+            })
         );
     });
 }

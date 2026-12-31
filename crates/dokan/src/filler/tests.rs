@@ -3,14 +3,13 @@
 use std::{
     ptr,
     sync::atomic::{AtomicUsize, Ordering},
-    time::SystemTime,
 };
 
 use super::{
     entry::{MAX_PATH, MAX_STREAM_NAME},
     *,
 };
-use crate::FileAttributes;
+use crate::{FileAttributes, FileTimes};
 
 static CALLBACK_COUNT: AtomicUsize = AtomicUsize::new(0);
 
@@ -46,9 +45,7 @@ unsafe extern "system" fn accepting_stream_callback(
 fn find_data(name: &str) -> FindData<'_> {
     FindData {
         attributes: FileAttributes::NORMAL,
-        creation_time: SystemTime::UNIX_EPOCH,
-        last_access_time: SystemTime::UNIX_EPOCH,
-        last_write_time: SystemTime::UNIX_EPOCH,
+        times: FileTimes::default(),
         size: u64::MAX,
         name: name.into(),
     }
@@ -112,8 +109,9 @@ fn directory_filler_stops_after_the_native_buffer_is_full() {
             .expect("callback is present");
     let data = find_data("entry");
 
-    assert_eq!(filler.fill([data, data]), Ok(FillDataStatus::BufferFull));
-    assert_eq!(filler.push(&data), Ok(FillDataStatus::BufferFull));
+    assert_eq!(filler.fill([data, data]), Ok(()));
+    assert!(filler.is_full());
+    assert_eq!(filler.push(&data), Ok(()));
     assert_eq!(CALLBACK_COUNT.load(Ordering::Relaxed), 1);
 }
 
@@ -128,7 +126,7 @@ fn stream_filler_encodes_and_submits_a_borrowed_name() {
         name: "::$DATA".into(),
     };
 
-    assert_eq!(filler.push(&data), Ok(FillDataStatus::Continue));
+    assert_eq!(filler.push(&data), Ok(()));
     assert!(!filler.is_full());
 }
 
