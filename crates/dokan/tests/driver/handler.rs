@@ -263,7 +263,7 @@ impl FileSystemHandler for TestHandler {
             creation_time: UNIX_EPOCH,
             last_access_time: UNIX_EPOCH + Duration::from_secs(1),
             last_write_time: UNIX_EPOCH + Duration::from_secs(2),
-            file_size: (1 << 32) + 2,
+            size: (1 << 32) + 2,
             number_of_links: 2,
             file_index: (2 << 32) + 3,
         })
@@ -283,8 +283,8 @@ impl FileSystemHandler for TestHandler {
                     creation_time: UNIX_EPOCH,
                     last_access_time: UNIX_EPOCH + Duration::from_secs(1),
                     last_write_time: UNIX_EPOCH + Duration::from_secs(2),
-                    file_size: (1 << 32) + 2,
-                    file_name: "test_inner_file".into(),
+                    size: (1 << 32) + 2,
+                    name: "test_inner_file".into(),
                 })
                 .map(|_| ())
                 .map_err(Into::into),
@@ -308,8 +308,8 @@ impl FileSystemHandler for TestHandler {
                     creation_time: UNIX_EPOCH,
                     last_access_time: UNIX_EPOCH + Duration::from_secs(1),
                     last_write_time: UNIX_EPOCH + Duration::from_secs(2),
-                    file_size: (1 << 32) + 2,
-                    file_name: "test_inner_file_with_pattern".into(),
+                    size: (1 << 32) + 2,
+                    name: "test_inner_file_with_pattern".into(),
                 })
                 .map(|_| {
                     self.tx

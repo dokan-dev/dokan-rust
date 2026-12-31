@@ -10,6 +10,7 @@
 5. No Rust file re-exports with a glob, except the generated bindings.
 6. No Rust file takes code from a path (`#[path = "..."]` or `include!`).
 7. The name of each program, test, benchmark and example is in kebab case.
+8. A part of module `foo` is in `foo/bar.rs`, not in `foo_bar.rs` beside `foo.rs`.
 
 Run `python scripts/check_workspace_policy.py`. The exit status is 0 when each
 rule holds. `--self-test` runs the checks over planted violations instead.
@@ -133,6 +134,19 @@ def check_sources(sources: dict[str, str]) -> Iterator[str]:
                     yield f"{path}:{line}: {message}"
 
 
+def check_modules(paths: Iterable[str]) -> Iterator[str]:
+    """Yield the violations of rule 8."""
+    modules = {path.removesuffix(".rs") for path in paths}
+    for module in sorted(modules):
+        directory, _, name = module.rpartition("/")
+        words = name.split("_")
+        for end in range(1, len(words)):
+            parent = "_".join(words[:end])
+            if f"{directory}/{parent}" in modules:
+                part = "_".join(words[end:])
+                yield f"{module}.rs: a part of `{parent}`; move it to `{parent}/{part}.rs`"
+
+
 def check_targets(targets: Iterable[str]) -> Iterator[str]:
     """Yield the violations of rule 7."""
     for name in targets:
@@ -162,7 +176,9 @@ def check_workspace() -> Iterator[str]:
             if NAMED_TARGETS.intersection(target["kind"])
         )
     yield from check_lints(tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8")))
-    yield from check_sources(rust_sources())
+    sources = rust_sources()
+    yield from check_sources(sources)
+    yield from check_modules(sources)
 
 
 def self_test() -> int:
@@ -185,6 +201,7 @@ def self_test() -> int:
         "files": (list(check_files("a", {"LICENSE": "x", "README.md": None}, "y")), 2),
         "lints": (list(check_lints({"workspace": {"lints": lints}})), 2),
         "sources": (list(check_sources(sources)), 5),
+        "modules": (list(check_modules(["a/b.rs", "a/b_c.rs", "a/bd_e.rs", "f/b_c.rs"])), 1),
         "targets": (list(check_targets(["driver", "api-inputs", "api_inputs", "Shell"])), 2),
     }
     failed = [name for name, (violations, count) in found.items() if len(violations) != count]

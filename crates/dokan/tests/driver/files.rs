@@ -1,6 +1,9 @@
 //! Tests that open, read, write, move and remove a file.
 
-use std::{fs, io::Read, io::Write};
+use std::{
+    fs,
+    io::{Read, Write},
+};
 
 use dokan::WritePosition;
 use dokan_sys::win32::{

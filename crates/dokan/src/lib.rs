@@ -40,7 +40,7 @@
 //!     }
 //!
 //!     fn file_information(&self, file: &OpenFile<'_, EntryKind>) -> OperationResult<FileInfo> {
-//!         let (attributes, file_size) = match file.context() {
+//!         let (attributes, size) = match file.context() {
 //!             EntryKind::Directory => (FileAttributes::DIRECTORY, 0),
 //!             EntryKind::File => (FileAttributes::NORMAL, CONTENT.len() as u64),
 //!         };
@@ -49,9 +49,9 @@
 //!             creation_time: UNIX_EPOCH,
 //!             last_access_time: UNIX_EPOCH,
 //!             last_write_time: UNIX_EPOCH,
-//!             file_size,
+//!             size,
 //!             number_of_links: 1,
-//!             file_index: file_size,
+//!             file_index: size,
 //!         })
 //!     }
 //!
@@ -65,8 +65,8 @@
 //!             creation_time: UNIX_EPOCH,
 //!             last_access_time: UNIX_EPOCH,
 //!             last_write_time: UNIX_EPOCH,
-//!             file_size: CONTENT.len() as u64,
-//!             file_name: "hello.txt".into(),
+//!             size: CONTENT.len() as u64,
+//!             name: "hello.txt".into(),
 //!         })?;
 //!         Ok(())
 //!     }
@@ -135,16 +135,18 @@
 #![cfg(windows)]
 
 mod callbacks;
-mod data;
+mod error;
+mod file;
+mod filler;
 mod handler;
 mod mount;
-mod mount_points;
 mod operation;
+mod pattern;
 mod request;
 mod runtime;
 mod security;
 mod status;
-mod types;
+mod text;
 mod volume;
 
 pub use widestring;
@@ -155,24 +157,25 @@ pub use dokan_sys::{
 };
 
 pub use crate::{
-    data::{
-        DirectoryFiller, DiskSpace, FileInfo, FileTimeOperation, FillDataError, FillDataStatus,
-        FindData, FindStreamData, StreamFiller, VolumeInfo, WideStringRef, is_name_in_expression,
+    error::RequestError,
+    file::{EntryKind, FileAttributes, FileInfo, FileTimeOperation},
+    filler::{
+        DirectoryFiller, FillDataError, FillDataStatus, FindData, FindStreamData, StreamFiller,
     },
     handler::{FileSystemHandler, WritePosition},
-    mount::{MountError, MountFlags, MountOptions},
-    mount_points::{DeviceType, MountPoint, mount_points},
+    mount::{DeviceType, MountError, MountFlags, MountOptions, MountPoint, mount_points},
     operation::{OpenFile, OperationInfo},
-    request::{CreateFileRequest, CreatedFile, Win32CreateFlags},
+    pattern::is_name_in_expression,
+    request::{
+        AccessRights, CreateDisposition, CreateFileRequest, CreateOptions, CreatedFile,
+        ShareAccess, Win32CreateFlags,
+    },
     runtime::{
-        DebugStream, RequestError, driver_version, library_version, set_debug_stream,
-        set_driver_debug, set_library_debug,
+        DebugStream, driver_version, library_version, set_debug_stream, set_driver_debug,
+        set_library_debug,
     },
     security::{SecurityContext, SecurityDescriptorRef, SecurityInformation},
     status::{NtStatus, OperationResult},
-    types::{
-        AccessRights, CreateDisposition, CreateOptions, EntryKind, FileAttributes, ShareAccess,
-        VolumeFeatures,
-    },
-    volume::{MountedVolume, VolumeHandle, unmount},
+    text::WideStringRef,
+    volume::{DiskSpace, MountedVolume, VolumeFeatures, VolumeHandle, VolumeInfo, unmount},
 };

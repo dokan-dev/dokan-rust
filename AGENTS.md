@@ -4,7 +4,8 @@ These rules apply to each person and each agent that changes this repository.
 
 ## Crates
 
-- `crates/dokan`: the safe API. Its public API shows no type of `dokan-sys`.
+- `crates/dokan`: the safe API. Its public API shows no type of `dokan-sys`. The modules are private,
+  and `lib.rs` names each public item one time.
 - `crates/dokan-sys`: the raw declarations and the build of the native library. It has no
   dependency at run time.
 - `crates/dokan-bindgen`: writes `crates/dokan-sys/src/bindings.rs`. Do not edit that file by hand.
@@ -45,7 +46,8 @@ with the Dokany driver if possible. Without the driver, the driver tests print a
 ## Style
 
 - Use the default format of rustfmt, LF line endings, and at most 1,000 lines for a file.
-- Put module `foo` in `foo.rs` and its parts in `foo/`. Do not use `mod.rs`.
+- Put module `foo` in `foo.rs` and its parts in `foo/`. Do not use `mod.rs`, and do not put a part
+  in a sibling `foo_bar.rs`. Name a module for its topic, not `types`, `data` or `utils`.
 - Name a program, test or example in kebab case.
 - Declare each dependency one time, in `[workspace.dependencies]`. Name each item of a re-export.
 - Use `#[expect]` with a reason, not `#[allow]`.

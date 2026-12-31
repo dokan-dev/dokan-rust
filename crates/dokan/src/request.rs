@@ -1,12 +1,13 @@
 //! The request that opens or creates a file.
 
+mod flags;
+
 use dokan_sys::DokanMapKernelToUserCreateFileFlags;
 use widestring::U16CStr;
 
-use crate::{
-    AccessRights, CreateDisposition, CreateOptions, EntryKind, FileAttributes, OperationInfo,
-    SecurityContext, ShareAccess,
-};
+pub use flags::{AccessRights, CreateDisposition, CreateOptions, ShareAccess};
+
+use crate::{EntryKind, FileAttributes, OperationInfo, SecurityContext};
 
 /// The parameters of [`FileSystemHandler::create_file`].
 ///

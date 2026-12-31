@@ -1,3 +1,5 @@
+//! Text that a handler passes in UTF-8 or UTF-16.
+
 use widestring::{U16CStr, U16CString, U16Str, U16String};
 
 /// Borrowed text in UTF-8 or UTF-16.
@@ -22,21 +24,52 @@ pub(crate) enum WideStringCopyError {
 }
 
 impl WideStringRef<'_> {
+    /// Write the whole text and a NUL.
     pub(crate) fn copy_exact(self, destination: &mut [u16]) -> Result<(), WideStringCopyError> {
-        match self {
-            Self::Utf8(value) => copy_utf8_exact(value, destination),
-            Self::Utf16(value) => copy_utf16_exact(value, destination),
+        if self.copy_truncated(destination)? {
+            Ok(())
+        } else {
+            Err(WideStringCopyError::TooLong)
         }
     }
 
-    pub(crate) fn copy_truncated(self, destination: &mut [u16]) -> Result<(), WideStringCopyError> {
-        if destination.is_empty() {
-            return Ok(());
+    /// Write the start of the text that fits, and a NUL.
+    ///
+    /// Return whether the whole text fits. The end never splits a character of
+    /// UTF-8 text.
+    pub(crate) fn copy_truncated(
+        self,
+        destination: &mut [u16],
+    ) -> Result<bool, WideStringCopyError> {
+        let Some(capacity) = destination.len().checked_sub(1) else {
+            return Ok(false);
+        };
+        let has_nul = match self {
+            Self::Utf8(text) => text.contains('\0'),
+            Self::Utf16(text) => text.as_slice().contains(&0),
+        };
+        if has_nul {
+            return Err(WideStringCopyError::EmbeddedNul);
         }
-        match self {
-            Self::Utf8(value) => copy_utf8_truncated(value, destination),
-            Self::Utf16(value) => copy_utf16_truncated(value, destination),
-        }
+        let mut written = 0;
+        let is_complete = match self {
+            Self::Utf8(text) => text.chars().all(|character| {
+                let end = written + character.len_utf16();
+                let fits = end <= capacity;
+                if fits {
+                    character.encode_utf16(&mut destination[written..end]);
+                    written = end;
+                }
+                fits
+            }),
+            Self::Utf16(text) => {
+                written = text.len().min(capacity);
+                destination[..written].copy_from_slice(&text.as_slice()[..written]);
+                written == text.len()
+            }
+        };
+        destination[written] = 0;
+        Ok(is_complete)
     }
 }
 
@@ -76,75 +109,6 @@ impl<'a> From<&'a U16CString> for WideStringRef<'a> {
     }
 }
 
-fn copy_utf8_exact(value: &str, destination: &mut [u16]) -> Result<(), WideStringCopyError> {
-    if value.contains('\0') {
-        return Err(WideStringCopyError::EmbeddedNul);
-    }
-    let mut written = 0;
-    for character in value.chars() {
-        let mut encoded = [0; 2];
-        let units = character.encode_utf16(&mut encoded);
-        let end = written + units.len();
-        if end >= destination.len() {
-            return Err(WideStringCopyError::TooLong);
-        }
-        destination[written..end].copy_from_slice(units);
-        written = end;
-    }
-    let terminator = destination
-        .get_mut(written)
-        .ok_or(WideStringCopyError::TooLong)?;
-    *terminator = 0;
-    Ok(())
-}
-
-fn copy_utf16_exact(value: &U16Str, destination: &mut [u16]) -> Result<(), WideStringCopyError> {
-    let source = value.as_slice();
-    if source.contains(&0) {
-        return Err(WideStringCopyError::EmbeddedNul);
-    }
-    if source.len() >= destination.len() {
-        return Err(WideStringCopyError::TooLong);
-    }
-    destination[..source.len()].copy_from_slice(source);
-    destination[source.len()] = 0;
-    Ok(())
-}
-
-fn copy_utf8_truncated(value: &str, destination: &mut [u16]) -> Result<(), WideStringCopyError> {
-    if value.contains('\0') {
-        return Err(WideStringCopyError::EmbeddedNul);
-    }
-    let capacity = destination.len() - 1;
-    let mut written = 0;
-    for character in value.chars() {
-        let mut encoded = [0; 2];
-        let units = character.encode_utf16(&mut encoded);
-        let end = written + units.len();
-        if end > capacity {
-            break;
-        }
-        destination[written..end].copy_from_slice(units);
-        written = end;
-    }
-    destination[written] = 0;
-    Ok(())
-}
-
-fn copy_utf16_truncated(
-    value: &U16Str,
-    destination: &mut [u16],
-) -> Result<(), WideStringCopyError> {
-    let source = value.as_slice();
-    if source.contains(&0) {
-        return Err(WideStringCopyError::EmbeddedNul);
-    }
-    let count = source.len().min(destination.len() - 1);
-    destination[..count].copy_from_slice(&source[..count]);
-    destination[count] = 0;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,5 +145,25 @@ mod tests {
             .copy_truncated(&mut output)
             .expect("valid text");
         assert_eq!(output, [0xD83D, 0xDE00, 0]);
+    }
+
+    #[test]
+    fn utf16_fits_or_is_cut_like_utf8() {
+        for text in [
+            WideStringRef::from("abc"),
+            WideStringRef::from(widestring::u16str!("abc")),
+        ] {
+            let mut output = [u16::MAX; 4];
+            assert_eq!(text.copy_exact(&mut output), Ok(()));
+            assert_eq!(output, [b'a'.into(), b'b'.into(), b'c'.into(), 0]);
+            assert_eq!(
+                text.copy_exact(&mut output[..3]),
+                Err(WideStringCopyError::TooLong)
+            );
+            let mut output = [u16::MAX; 3];
+            assert_eq!(text.copy_truncated(&mut output), Ok(false));
+            assert_eq!(output, [b'a'.into(), b'b'.into(), 0]);
+            assert_eq!(text.copy_truncated(&mut []), Ok(false));
+        }
     }
 }

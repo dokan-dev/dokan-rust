@@ -164,14 +164,15 @@ a `DirectoryFiller` or a `StreamFiller`:
 fill_find_data(&FindData { attributes, file_name: name.to_ucstring(), .. })?;
 
 // 0.5
-if filler.push(&FindData { attributes, file_name: name.into(), .. })?.is_full() {
+if filler.push(&FindData { attributes, name: name.into(), .. })?.is_full() {
     return Ok(());
 }
 ```
 
 | 0.3.1 and 0.4.0 | 0.5 |
 |---|---|
-| `FindData::file_name: U16CString` (0.3) | `WideStringRef`, from UTF-8 or UTF-16 |
+| `FindData::file_name: U16CString` (0.3) | `FindData::name: WideStringRef`, from UTF-8 or UTF-16 |
+| `FindData::file_size`, `FileInfo::file_size` | `size`, as in `FindStreamData` |
 | `FindStreamData::size: i64` | `u64` |
 | `FillDataError::BufferFull` (0.3) | `FillDataStatus::BufferFull`, which is not an error |
 | `FillDataError::EmbeddedNull` (0.4) | `FillDataError::EmbeddedNul` |

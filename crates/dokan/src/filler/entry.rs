@@ -1,0 +1,80 @@
+//! The records of one entry and of one stream.
+
+use std::time::SystemTime;
+
+use dokan_sys::{
+    LARGE_INTEGER,
+    win32::{WIN32_FIND_DATAW, WIN32_FIND_STREAM_DATA},
+};
+
+use super::FillDataError;
+use crate::{
+    FileAttributes, WideStringRef,
+    file::{split, to_filetime},
+};
+
+pub(super) const MAX_PATH: usize = 260;
+pub(super) const MAX_STREAM_NAME: usize = MAX_PATH + 36;
+
+/// Converts an entry to the record of Windows.
+pub(super) trait ToRawStruct<T> {
+    fn to_raw_struct(&self) -> Result<T, FillDataError>;
+}
+
+/// One entry of a directory, for a [`DirectoryFiller`](crate::DirectoryFiller).
+#[derive(Debug, Clone, Copy)]
+pub struct FindData<'a> {
+    /// Attributes. A directory needs [`FileAttributes::DIRECTORY`].
+    pub attributes: FileAttributes,
+    /// Time of the creation.
+    pub creation_time: SystemTime,
+    /// Time of the last access.
+    pub last_access_time: SystemTime,
+    /// Time of the last write.
+    pub last_write_time: SystemTime,
+    /// Size of the content in bytes.
+    pub size: u64,
+    /// Name in the directory, without a path.
+    pub name: WideStringRef<'a>,
+}
+
+impl ToRawStruct<WIN32_FIND_DATAW> for FindData<'_> {
+    fn to_raw_struct(&self) -> Result<WIN32_FIND_DATAW, FillDataError> {
+        let (size_low, size_high) = split(self.size);
+        let mut name = [0; MAX_PATH];
+        self.name.copy_exact(&mut name)?;
+        Ok(WIN32_FIND_DATAW {
+            dwFileAttributes: self.attributes.bits(),
+            ftCreationTime: to_filetime(self.creation_time),
+            ftLastAccessTime: to_filetime(self.last_access_time),
+            ftLastWriteTime: to_filetime(self.last_write_time),
+            nFileSizeHigh: size_high,
+            nFileSizeLow: size_low,
+            dwReserved0: 0,
+            dwReserved1: 0,
+            cFileName: name,
+            cAlternateFileName: [0; 14],
+        })
+    }
+}
+
+/// One stream of a file, for a [`StreamFiller`](crate::StreamFiller).
+#[derive(Debug, Clone, Copy)]
+pub struct FindStreamData<'a> {
+    /// Size of the stream in bytes.
+    pub size: u64,
+    /// Name of the stream in the form `:name:$DATA`.
+    pub name: WideStringRef<'a>,
+}
+
+impl ToRawStruct<WIN32_FIND_STREAM_DATA> for FindStreamData<'_> {
+    fn to_raw_struct(&self) -> Result<WIN32_FIND_STREAM_DATA, FillDataError> {
+        let size = i64::try_from(self.size).map_err(|_| FillDataError::SizeTooLarge)?;
+        let mut name = [0; MAX_STREAM_NAME];
+        self.name.copy_exact(&mut name)?;
+        Ok(WIN32_FIND_STREAM_DATA {
+            StreamSize: LARGE_INTEGER { QuadPart: size },
+            cStreamName: name,
+        })
+    }
+}

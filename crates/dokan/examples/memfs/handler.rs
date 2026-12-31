@@ -152,7 +152,7 @@ impl FileSystemHandler for MemFs {
         let handle = file.context();
         let stream = handle.stream.read().unwrap().clone();
         let stat = handle.entry.stat.read().unwrap();
-        let (attributes, file_size) = match stream {
+        let (attributes, size) = match stream {
             // A stream of a directory is a file.
             Some(stream) if stat.attributes.is_empty() => {
                 (FileAttributes::NORMAL, stream.read().unwrap().len() as u64)
@@ -165,7 +165,7 @@ impl FileSystemHandler for MemFs {
             creation_time: stat.created,
             last_access_time: stat.accessed,
             last_write_time: stat.written,
-            file_size,
+            size,
             number_of_links: 1,
             file_index: handle.entry.id,
         })
@@ -184,8 +184,8 @@ impl FileSystemHandler for MemFs {
                 creation_time: stat.created,
                 last_access_time: stat.accessed,
                 last_write_time: stat.written,
-                file_size: child.size(),
-                file_name: (&name.0).into(),
+                size: child.size(),
+                name: (&name.0).into(),
             })?;
             if status.is_full() {
                 break;

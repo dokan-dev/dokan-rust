@@ -8,7 +8,7 @@ use dokan_sys::FILETIME;
 const FILETIME_OFFSET: Duration = Duration::from_secs(11_644_473_600);
 
 /// Return the low and the high half of a number.
-pub(super) const fn split(value: u64) -> (u32, u32) {
+pub(crate) const fn split(value: u64) -> (u32, u32) {
     let bytes = value.to_le_bytes();
     (
         u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
@@ -19,7 +19,7 @@ pub(super) const fn split(value: u64) -> (u32, u32) {
 /// Convert a time to units of 100 nanoseconds since 1601.
 ///
 /// A time before 1601 becomes zero.
-pub(super) fn to_filetime(time: SystemTime) -> FILETIME {
+pub(crate) fn to_filetime(time: SystemTime) -> FILETIME {
     let ticks = time
         .duration_since(UNIX_EPOCH - FILETIME_OFFSET)
         .map_or(0, |duration| duration.as_nanos() / 100);

@@ -1,81 +1,24 @@
 //! The options of a mount, and the mount itself.
 
-use std::{cell::UnsafeCell, error::Error, fmt, ptr, sync::Arc, time::Duration};
+mod error;
+mod flags;
+mod points;
 
-use bitflags::bitflags;
+use std::{cell::UnsafeCell, ptr, sync::Arc, time::Duration};
+
 use dokan_sys::{
-    DOKAN_DRIVE_LETTER_ERROR, DOKAN_DRIVER_INSTALL_ERROR, DOKAN_ERROR, DOKAN_MOUNT_ERROR,
-    DOKAN_MOUNT_POINT_ERROR, DOKAN_OPERATIONS, DOKAN_OPTION_ALLOW_IPC_BATCHING,
-    DOKAN_OPTION_ALT_STREAM, DOKAN_OPTION_CASE_SENSITIVE, DOKAN_OPTION_CURRENT_SESSION,
-    DOKAN_OPTION_DEBUG, DOKAN_OPTION_DISPATCH_DRIVER_LOGS,
-    DOKAN_OPTION_ENABLE_UNMOUNT_NETWORK_DRIVE, DOKAN_OPTION_FILELOCK_USER_MODE,
-    DOKAN_OPTION_MOUNT_MANAGER, DOKAN_OPTION_NETWORK, DOKAN_OPTION_REMOVABLE, DOKAN_OPTION_STDERR,
-    DOKAN_OPTION_WRITE_PROTECT, DOKAN_OPTIONS, DOKAN_START_ERROR, DOKAN_SUCCESS,
-    DOKAN_VERSION_ERROR, DokanCreateFileSystem, VOLUME_SECURITY_DESCRIPTOR_MAX_SIZE,
+    DOKAN_OPERATIONS, DOKAN_OPTIONS, DOKAN_SUCCESS, DokanCreateFileSystem,
+    VOLUME_SECURITY_DESCRIPTOR_MAX_SIZE,
 };
 use widestring::{U16CStr, U16CString};
+
+pub use error::MountError;
+pub use flags::MountFlags;
+pub use points::{DeviceType, MountPoint, mount_points};
 
 use crate::{
     FileSystemHandler, MountedVolume, WRAPPER_VERSION, callbacks::Callbacks, runtime::RuntimeGuard,
 };
-
-bitflags! {
-    /// Properties of a mounted volume, for [`MountOptions::flags`].
-    #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
-    pub struct MountFlags: u32 {
-        /// Print the debug messages of the library.
-        const DEBUG = DOKAN_OPTION_DEBUG;
-
-        /// Print the debug messages to the standard error stream, not to the
-        /// debugger.
-        const STDERR = DOKAN_OPTION_STDERR;
-
-        /// Pass paths with an alternate stream (`\file:stream`) to the handler.
-        ///
-        /// Without this flag, the driver refuses a path with a colon.
-        const ALT_STREAM = DOKAN_OPTION_ALT_STREAM;
-
-        /// Refuse each change in the driver.
-        const WRITE_PROTECT = DOKAN_OPTION_WRITE_PROTECT;
-
-        /// Mount as a network drive.
-        ///
-        /// This needs the network provider of Dokany, the option
-        /// [`MountOptions::unc_name`] and a drive letter.
-        const NETWORK = DOKAN_OPTION_NETWORK;
-
-        /// Mount as a removable device.
-        const REMOVABLE = DOKAN_OPTION_REMOVABLE;
-
-        /// Use Mount Manager to mount the volume.
-        const MOUNT_MANAGER = DOKAN_OPTION_MOUNT_MANAGER;
-
-        /// Show the volume only in the current session.
-        const CURRENT_SESSION = DOKAN_OPTION_CURRENT_SESSION;
-
-        /// Send the locks of files to [`FileSystemHandler::lock_file`] and
-        /// [`FileSystemHandler::unlock_file`].
-        ///
-        /// Without this flag, the driver handles the locks.
-        const FILELOCK_USER_MODE = DOKAN_OPTION_FILELOCK_USER_MODE;
-
-        /// Treat `\File` and `\file` as two files.
-        const CASE_SENSITIVE = DOKAN_OPTION_CASE_SENSITIVE;
-
-        /// Allow unmounting network drives from Windows Explorer.
-        const ENABLE_UNMOUNT_NETWORK_DRIVE = DOKAN_OPTION_ENABLE_UNMOUNT_NETWORK_DRIVE;
-
-        /// Print the messages of the driver with those of the library.
-        const DISPATCH_DRIVER_LOGS = DOKAN_OPTION_DISPATCH_DRIVER_LOGS;
-
-        /// Take more than one request at a time from the driver.
-        ///
-        /// This helps a system with few processors when each request takes
-        /// long, for example for a remote storage. Dokany sets the flag itself
-        /// for many processors and removes it for a single thread.
-        const ALLOW_IPC_BATCHING = DOKAN_OPTION_ALLOW_IPC_BATCHING;
-    }
-}
 
 /// The options of a mount.
 ///
@@ -213,9 +156,8 @@ impl MountOptions {
         // SAFETY: Both records and the data that they name are in `state`. It
         // outlives the instance: `MountedVolume` owns it and closes the instance
         // before it releases the state. After a failure, Dokany ends its threads
-        // before it returns. Dokany writes to
-        // the options before it starts a thread, and the cell permits that. It
-        // only reads the operations.
+        // before it returns. Dokany writes to the options before it starts a
+        // thread, and the cell permits that. It only reads the operations.
         let result = unsafe {
             DokanCreateFileSystem(
                 state.options.get(),
@@ -300,67 +242,6 @@ unsafe impl<H: FileSystemHandler> Send for MountState<H> {}
 // SAFETY: As for `Send`. After the mount, the options do not change.
 #[expect(unsafe_code, reason = "the options hold raw pointers")]
 unsafe impl<H: FileSystemHandler> Sync for MountState<H> {}
-
-/// The reason why Dokany cannot mount a volume.
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum MountError {
-    /// An error without a more exact reason. Often, a size or the UNC name is
-    /// not valid.
-    General,
-    /// The drive letter is not valid.
-    DriveLetter,
-    /// The driver is not installed, or it does not run.
-    DriverInstall,
-    /// The driver refused to start the volume.
-    Start,
-    /// The mount point is not available. Often, another volume uses it.
-    Mount,
-    /// The mount point is not valid.
-    MountPoint,
-    /// The loaded library or the driver has another version than
-    /// [`WRAPPER_VERSION`].
-    Version,
-    /// The security descriptor of the volume has more than 16 KiB.
-    SecurityDescriptorTooLarge,
-    /// A value that this crate does not know.
-    Unknown(i32),
-}
-
-impl MountError {
-    const fn from_raw(value: i32) -> Self {
-        match value {
-            DOKAN_ERROR => Self::General,
-            DOKAN_DRIVE_LETTER_ERROR => Self::DriveLetter,
-            DOKAN_DRIVER_INSTALL_ERROR => Self::DriverInstall,
-            DOKAN_START_ERROR => Self::Start,
-            DOKAN_MOUNT_ERROR => Self::Mount,
-            DOKAN_MOUNT_POINT_ERROR => Self::MountPoint,
-            DOKAN_VERSION_ERROR => Self::Version,
-            value => Self::Unknown(value),
-        }
-    }
-}
-
-impl fmt::Display for MountError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::General => "Dokany cannot mount the volume",
-            Self::DriveLetter => "the drive letter is not valid",
-            Self::DriverInstall => "the Dokany driver is not installed or does not run",
-            Self::Start => "the Dokany driver refused to start the volume",
-            Self::Mount => "the mount point is not available, or another volume uses it",
-            Self::MountPoint => "the mount point is not valid",
-            Self::Version => "the Dokany library or its driver has an incompatible version",
-            Self::SecurityDescriptorTooLarge => {
-                "the security descriptor of the volume is larger than 16 KiB"
-            }
-            Self::Unknown(value) => return write!(f, "unknown Dokany error {value}"),
-        })
-    }
-}
-
-impl Error for MountError {}
 
 #[cfg(test)]
 mod tests {

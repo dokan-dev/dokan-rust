@@ -9,7 +9,6 @@ use dokan::{
     AccessRights, CreateDisposition, CreateFileRequest, CreateOptions, CreatedFile, EntryKind,
     FileAttributes, NtStatus, OperationResult,
 };
-
 use widestring::U16Str;
 
 use crate::{

@@ -141,19 +141,16 @@ fn move_stream(handle: &Handle, name: Option<&U16Str>, replace: bool) -> Operati
         let mut streams = stat.streams.iter();
         streams.find_map(|(name, data)| Arc::ptr_eq(data, source).then(|| name.clone()))
     });
-    match (old_name, name) {
-        (Some(old_name), Some(name)) => {
-            let data = stat
-                .streams
-                .remove(&old_name)
-                .ok_or(NtStatus::INTERNAL_ERROR)?;
+    let moved = old_name.and_then(|name| stat.streams.remove(&name));
+    if source.is_some() && moved.is_none() {
+        // Another handle removed the open stream.
+        return Err(NtStatus::OBJECT_NAME_NOT_FOUND);
+    }
+    match (moved, name) {
+        (Some(data), Some(name)) => {
             stat.streams.insert(EntryName(name.to_owned()), data);
         }
-        (Some(old_name), None) => {
-            let data = stat
-                .streams
-                .remove(&old_name)
-                .ok_or(NtStatus::INTERNAL_ERROR)?;
+        (Some(data), None) => {
             *content.write().unwrap() = std::mem::take(&mut *data.write().unwrap());
             *open = None;
         }
