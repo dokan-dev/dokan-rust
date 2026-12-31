@@ -1,135 +1,134 @@
-//! Builds or locates the native Dokany user-mode library used by `dokan-sys`.
-
-extern crate cc;
+//! Locates or builds the native Dokany user-mode library.
+//!
+//! The script links the import library of an installed Dokany when an
+//! environment variable of its installer names the directory. Otherwise it
+//! builds the DLL and the import library from the bundled sources.
 
 use std::{
     env, fs,
-    process::{Command, Stdio},
+    path::{Path, PathBuf},
+    process::Command,
 };
 
-use cc::{Build, Tool};
-
-fn run_generator(compiler: &Tool) -> String {
-    let out_dir = env::var("OUT_DIR").unwrap();
-    let mut compiler_cmd = compiler.to_command();
-    compiler_cmd
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .arg("-Isrc/dokany/dokan")
-        .arg("-Isrc/dokany/sys");
-    if compiler.is_like_msvc() {
-        compiler_cmd
-            .arg(format!("/Fo{out_dir}/"))
-            .arg("src/generate_version.c")
-            .arg("/link")
-            .arg(format!("/OUT:{out_dir}/generate_version.exe"))
-    } else {
-        compiler_cmd
-            .arg(format!("-o{out_dir}/generate_version.exe"))
-            .arg("src/generate_version.c")
-    };
-    assert!(compiler_cmd.output().unwrap().status.success());
-    let generate_output = Command::new(format!("{out_dir}/generate_version.exe"))
-        .current_dir(&out_dir)
-        .output()
-        .unwrap();
-    assert!(generate_output.status.success());
-    println!("cargo:rerun-if-changed=src/generate_version.c");
-
-    String::from_utf8(fs::read(format!("{out_dir}/version.txt")).unwrap()).unwrap()
-}
-
-fn check_dokan_env(version_major: &str) -> bool {
-    let arch = match env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_ref() {
-        "x86" => "x86",
-        "x86_64" => "x64",
-        _ => panic!("Unsupported target architecture!"),
-    };
-    let env_name = format!("DokanLibrary{version_major}_LibraryPath_{arch}");
-    println!("cargo:rerun-if-env-changed={env_name}");
-    if let Ok(lib_path) = env::var(&env_name) {
-        println!("cargo:rustc-link-search=native={lib_path}");
-        true
-    } else {
-        println!(
-            "cargo:warning=Environment variable {env_name} not found, building Dokan from source."
-        );
-        false
-    }
-}
-
-fn build_dokan(compiler: &Tool, version_major: &str, output_path: Option<&str>) {
-    let out_dir = env::var("OUT_DIR").unwrap();
-    let src = fs::read_dir("src/dokany/dokan")
-        .unwrap()
-        .map(|d| d.unwrap().path())
-        .filter(|p| {
-            if let Some(ext) = p.extension() {
-                ext == "c"
-            } else {
-                false
-            }
-        });
-    let dll_name = format!("dokan{version_major}.dll");
-    let dll_path = format!("{out_dir}/{dll_name}");
-    let mut compiler_cmd = compiler.to_command();
-    compiler_cmd
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .arg("-D_WINDLL")
-        .arg("-D_EXPORTING")
-        .arg("-DUNICODE")
-        .arg("-D_UNICODE")
-        .arg("-DWINVER=0x0A00")
-        .arg("-D_WIN32_WINNT=0x0A00")
-        .arg("-Isrc/dokany/sys");
-    if compiler.is_like_msvc() {
-        compiler_cmd
-            .arg(format!("/Fo{out_dir}/"))
-            .args(src)
-            .arg("/link")
-            .arg("/DLL")
-            .arg("/DEF:src/dokany/dokan/dokan.def")
-            .arg(format!("/OUT:{dll_path}"))
-            .arg(format!("/IMPLIB:{out_dir}/dokan{version_major}.lib"))
-            .arg("advapi32.lib")
-            .arg("shell32.lib")
-            .arg("user32.lib")
-    } else {
-        compiler_cmd
-            .arg("-shared")
-            .arg(format!("-o{dll_path}"))
-            .args(src)
-            .arg(format!(
-                "-Wl,--out-implib,{out_dir}/dokan{version_major}.lib"
-            ))
-    };
-    assert!(compiler_cmd.output().unwrap().status.success());
-    if let Some(output_path) = output_path {
-        fs::create_dir_all(output_path).unwrap();
-        fs::copy(dll_path, format!("{output_path}/{dll_name}")).unwrap();
-    }
-    println!("cargo:rerun-if-env-changed=DOKAN_DLL_OUTPUT_PATH");
-    println!("cargo:rustc-link-search=native={out_dir}");
-    println!("cargo:rerun-if-changed=src/dokany");
-}
+const LIBRARY_SOURCES: &str = "src/dokany/dokan";
+const DRIVER_HEADERS: &str = "src/dokany/sys";
 
 fn main() {
-    let compiler = Build::new().get_compiler();
-    let version = run_generator(&compiler);
-    assert_eq!(
-        format!("dokan{version}"),
-        env::var("CARGO_PKG_VERSION")
-            .unwrap()
-            .split('+')
-            .next_back()
-            .unwrap(),
-        "Mismatch detected between crate version and bundled Dokan source version.",
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed={LIBRARY_SOURCES}");
+    println!("cargo:rerun-if-changed={DRIVER_HEADERS}/public.h");
+
+    let version = bundled_version();
+    let crate_version = env!("CARGO_PKG_VERSION");
+    assert!(
+        crate_version.ends_with(&format!("+dokan{version}")),
+        "crate version {crate_version} does not name the bundled Dokany version {version}",
     );
-    let version_major = &version[..1];
-    println!("cargo:rustc-link-lib=dylib=dokan{version_major}");
-    let output_path = env::var("DOKAN_DLL_OUTPUT_PATH").ok();
-    if !check_dokan_env(version_major) || output_path.is_some() {
-        build_dokan(&compiler, version_major, output_path.as_deref());
+
+    // docs.rs has no C toolchain for Windows, and rustdoc does not link.
+    println!("cargo:rerun-if-env-changed=DOCS_RS");
+    if env::var_os("DOCS_RS").is_some() || variable("CARGO_CFG_TARGET_OS") != "windows" {
+        return;
     }
+
+    let library = format!("dokan{}", &version[..1]);
+    println!("cargo:rustc-link-lib=dylib={library}");
+    println!("cargo:rerun-if-env-changed=DOKAN_DLL_OUTPUT_PATH");
+    let copy_to = env::var_os("DOKAN_DLL_OUTPUT_PATH").map(PathBuf::from);
+    let installed = installed_library(&version[..1]);
+    if let Some(directory) = &installed {
+        println!("cargo:rustc-link-search=native={directory}");
+    }
+    if installed.is_none() || copy_to.is_some() {
+        let directory = PathBuf::from(variable("OUT_DIR"));
+        let dll = build_library(&library, &directory);
+        if installed.is_none() {
+            println!("cargo:rustc-link-search=native={}", directory.display());
+        }
+        if let Some(target) = copy_to {
+            fs::create_dir_all(&target).expect("create the directory of DOKAN_DLL_OUTPUT_PATH");
+            fs::copy(&dll, target.join(format!("{library}.dll"))).expect("copy the Dokany DLL");
+        }
+    }
+}
+
+/// Return a variable that Cargo sets for each build script.
+fn variable(name: &str) -> String {
+    env::var(name).unwrap_or_else(|error| panic!("{name}: {error}"))
+}
+
+/// Return the value of `DOKAN_VERSION` in the bundled header, for example `231`.
+fn bundled_version() -> String {
+    let path = Path::new(LIBRARY_SOURCES).join("dokan.h");
+    let header = fs::read_to_string(&path).unwrap_or_else(|error| {
+        panic!(
+            "{}: {error}. In a Git checkout, run `git submodule update --init`",
+            path.display()
+        )
+    });
+    header
+        .lines()
+        .find_map(|line| line.strip_prefix("#define DOKAN_VERSION "))
+        .expect("dokan.h defines DOKAN_VERSION")
+        .trim()
+        .to_owned()
+}
+
+/// Return the directory that the installer of Dokany states for the target.
+fn installed_library(major_version: &str) -> Option<String> {
+    let architecture = match variable("CARGO_CFG_TARGET_ARCH").as_str() {
+        "x86" => "x86",
+        "x86_64" => "x64",
+        // The installer sets no variable for ARM64.
+        "aarch64" => "ARM64",
+        other => panic!("Dokany does not support the target architecture {other}"),
+    };
+    let name = format!("DokanLibrary{major_version}_LibraryPath_{architecture}");
+    println!("cargo:rerun-if-env-changed={name}");
+    env::var(name).ok()
+}
+
+/// Build the DLL and its import library in `directory`, and return the DLL.
+fn build_library(library: &str, directory: &Path) -> PathBuf {
+    let mut sources: Vec<PathBuf> = fs::read_dir(LIBRARY_SOURCES)
+        .expect("read the bundled Dokany sources")
+        .map(|entry| entry.expect("read the bundled Dokany sources").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "c"))
+        .collect();
+    sources.sort();
+
+    let dll = directory.join(format!("{library}.dll"));
+    let import_library = directory.join(format!("{library}.lib"));
+    let compiler = cc::Build::new().get_compiler();
+    let mut command: Command = compiler.to_command();
+    command
+        .args(["-D_WINDLL", "-D_EXPORTING", "-DUNICODE", "-D_UNICODE"])
+        .args(["-DWINVER=0x0A00", "-D_WIN32_WINNT=0x0A00"])
+        .arg(format!("-I{DRIVER_HEADERS}"));
+    if compiler.is_like_msvc() {
+        command
+            .arg(format!("/Fo{}/", directory.display()))
+            .args(sources)
+            .args(["/link", "/DLL"])
+            .arg(format!("/DEF:{LIBRARY_SOURCES}/dokan.def"))
+            .arg(format!("/OUT:{}", dll.display()))
+            .arg(format!("/IMPLIB:{}", import_library.display()))
+            .args(["advapi32.lib", "shell32.lib", "user32.lib"]);
+    } else {
+        command
+            .arg("-shared")
+            .arg("-o")
+            .arg(&dll)
+            .args(sources)
+            .arg(format!("-Wl,--out-implib,{}", import_library.display()));
+    }
+    // Cargo shows the output of the compiler when the script fails.
+    let status = command
+        .status()
+        .unwrap_or_else(|error| panic!("start {}: {error}", compiler.path().display()));
+    assert!(
+        status.success(),
+        "the build of the Dokany library failed: {status}"
+    );
+    dll
 }

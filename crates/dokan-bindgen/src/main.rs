@@ -1,47 +1,40 @@
-//! Regenerates the checked-in Rust FFI bindings from the vendored Dokany headers.
+//! Writes the Rust declarations of the Dokany headers to `dokan-sys`.
+//!
+//! The program needs libclang and the Windows SDK. A build of `dokan-sys` does
+//! not run it, because Git tracks its output.
 
-use std::{
-    env,
-    path::{Path, PathBuf},
-};
+use std::{error::Error, fs, path::Path};
 
-fn main() {
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .expect("generator must remain in crates/dokan-bindgen");
-    let wrapper = workspace.join("crates/dokan-sys/bindings/wrapper.h");
-    let output = workspace.join("crates/dokan-sys/src/bindings.rs");
-    let dokany_sys = workspace.join("crates/dokan-sys/src/dokany/sys");
-    let dokany_dokan = workspace.join("crates/dokan-sys/src/dokany/dokan");
+fn main() -> Result<(), Box<dyn Error>> {
+    let sys = Path::new(env!("CARGO_MANIFEST_DIR")).join("../dokan-sys");
+    let output = sys.join("src/bindings.rs");
+    let include = |directory: &str| format!("-I{}", sys.join(directory).display());
 
     let bindings = bindgen::Builder::default()
-        .header(path_arg(&wrapper))
-        .clang_arg(format!("-I{}", path_arg(&dokany_sys)))
-        .clang_arg(format!("-I{}", path_arg(&dokany_dokan)))
-        .clang_arg("-DUNICODE")
-        .clang_arg("-D_UNICODE")
-        .clang_arg("-DWINVER=0x0A00")
-        .clang_arg("-D_WIN32_WINNT=0x0A00")
+        .header(sys.join("bindings/wrapper.h").display().to_string())
+        // The layout assertions below hold for a target of 64 bits.
+        .clang_arg("--target=x86_64-pc-windows-msvc")
+        .clang_arg(include("src/dokany/sys"))
+        .clang_arg(include("src/dokany/dokan"))
+        .clang_args(["-DUNICODE", "-D_UNICODE"])
+        .clang_args(["-DWINVER=0x0A00", "-D_WIN32_WINNT=0x0A00"])
         .allowlist_function("Dokan.*")
         .allowlist_type("DOKAN_.*")
         .allowlist_type("P?DOKAN_.*")
         .allowlist_type("PFillFind.*")
+        // DOKANAPI and DOKAN_CALLBACK are `__stdcall`. That is "system" on
+        // each target, but libclang reports it as "C" for 64 bits.
         .override_abi(bindgen::Abi::System, ".*")
         .default_macro_constant_type(bindgen::MacroTypeVariation::Signed)
-        .derive_debug(true)
-        .generate_comments(true)
-        .layout_tests(true)
-        .generate()
-        .expect("failed to generate Dokany bindings; install LLVM/libclang and the Windows SDK");
+        .generate()?;
 
-    bindings
-        .write_to_file(&output)
-        .expect("failed to write generated bindings");
-
-    println!("generated {}", output.display());
-}
-
-fn path_arg(path: &Path) -> String {
-    PathBuf::from(path).to_string_lossy().into_owned()
+    // bindgen emits the sizes and offsets of the target above. The structures
+    // with a pointer are smaller on x86.
+    let text = bindings.to_string().replace(
+        "const _: () = {",
+        "#[cfg(target_pointer_width = \"64\")]\nconst _: () = {",
+    );
+    fs::write(&output, text)?;
+    println!("wrote {}. Run `cargo fmt` now.", output.display());
+    Ok(())
 }

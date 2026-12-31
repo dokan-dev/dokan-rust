@@ -37,7 +37,16 @@ pub mod win32;
 
 pub use bindings::*;
 
-include!(concat!(env!("OUT_DIR"), "/version.rs"));
+/// Dokany version of the bundled sources, without dots.
+pub const DOKAN_VERSION: u32 = 231;
+/// Oldest value of [`DOKAN_OPTIONS::Version`] that the library accepts.
+pub const DOKAN_MINIMUM_COMPATIBLE_VERSION: u32 = 200;
+/// File name of the driver.
+pub const DOKAN_DRIVER_NAME: &str = "dokan2.sys";
+/// Name of the network provider.
+pub const DOKAN_NP_NAME: &str = "Dokan2";
+/// Major API version, which the names of the library and the driver hold.
+pub const DOKAN_MAJOR_API_VERSION: &str = "2";
 
 // bindgen intentionally does not emit these macro constants. Keeping the
 // public constants here gives them precise Rust types and avoids signedness
@@ -88,3 +97,43 @@ pub const DOKAN_MOUNT_ERROR: i32 = -5;
 pub const DOKAN_MOUNT_POINT_ERROR: i32 = -6;
 /// The Dokany library and driver versions are incompatible.
 pub const DOKAN_VERSION_ERROR: i32 = -7;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Return the value of a macro of the bundled headers.
+    fn macro_value<'a>(header: &'a str, name: &str) -> &'a str {
+        header
+            .lines()
+            .find_map(|line| line.strip_prefix("#define ")?.strip_prefix(name))
+            .expect("the header defines the macro")
+            .trim()
+    }
+
+    #[test]
+    fn the_version_constants_match_the_headers() {
+        let library = include_str!("dokany/dokan/dokan.h");
+        let driver = include_str!("dokany/sys/public.h");
+        let major = macro_value(driver, "DOKAN_MAJOR_API_VERSION ");
+        assert_eq!(major, format!("L\"{DOKAN_MAJOR_API_VERSION}\""));
+        for (name, value) in [
+            ("DOKAN_VERSION ", DOKAN_VERSION),
+            (
+                "DOKAN_MINIMUM_COMPATIBLE_VERSION ",
+                DOKAN_MINIMUM_COMPATIBLE_VERSION,
+            ),
+        ] {
+            assert_eq!(macro_value(library, name), value.to_string());
+        }
+        for (name, value) in [
+            ("DOKAN_DRIVER_NAME ", DOKAN_DRIVER_NAME),
+            ("DOKAN_NP_NAME ", DOKAN_NP_NAME),
+        ] {
+            let text = macro_value(library, name)
+                .replace("DOKAN_MAJOR_API_VERSION", major)
+                .replace(['L', '"', ' '], "");
+            assert_eq!(text, value);
+        }
+    }
+}

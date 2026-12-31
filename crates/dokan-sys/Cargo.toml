@@ -20,7 +20,6 @@ include = [
     "/README.md",
     "/build.rs",
     "/src/bindings.rs",
-    "/src/generate_version.c",
     "/src/lib.rs",
     "/src/win32.rs",
     "/src/dokany/dokan/*.c",
@@ -40,6 +39,7 @@ cc.workspace = true
 
 [package.metadata.docs.rs]
 default-target = "x86_64-pc-windows-msvc"
+targets = ["aarch64-pc-windows-msvc", "i686-pc-windows-msvc"]
 
 [lints]
 workspace = true

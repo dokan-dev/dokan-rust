@@ -39,6 +39,7 @@ pub struct _LARGE_INTEGER__bindgen_ty_1 {
     pub HighPart: LONG,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _LARGE_INTEGER__bindgen_ty_1"]
         [::std::mem::size_of::<_LARGE_INTEGER__bindgen_ty_1>() - 8usize];
@@ -56,6 +57,7 @@ pub struct _LARGE_INTEGER__bindgen_ty_2 {
     pub HighPart: LONG,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _LARGE_INTEGER__bindgen_ty_2"]
         [::std::mem::size_of::<_LARGE_INTEGER__bindgen_ty_2>() - 8usize];
@@ -67,6 +69,7 @@ const _: () = {
         [::std::mem::offset_of!(_LARGE_INTEGER__bindgen_ty_2, HighPart) - 4usize];
 };
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _LARGE_INTEGER"][::std::mem::size_of::<_LARGE_INTEGER>() - 8usize];
     ["Alignment of _LARGE_INTEGER"][::std::mem::align_of::<_LARGE_INTEGER>() - 8usize];
@@ -88,6 +91,7 @@ pub struct _FILETIME {
     pub dwHighDateTime: DWORD,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _FILETIME"][::std::mem::size_of::<_FILETIME>() - 8usize];
     ["Alignment of _FILETIME"][::std::mem::align_of::<_FILETIME>() - 4usize];
@@ -112,6 +116,7 @@ pub struct _WIN32_FIND_DATAW {
     pub cAlternateFileName: [WCHAR; 14usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _WIN32_FIND_DATAW"][::std::mem::size_of::<_WIN32_FIND_DATAW>() - 592usize];
     ["Alignment of _WIN32_FIND_DATAW"][::std::mem::align_of::<_WIN32_FIND_DATAW>() - 4usize];
@@ -152,6 +157,7 @@ pub struct _BY_HANDLE_FILE_INFORMATION {
     pub nFileIndexLow: DWORD,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _BY_HANDLE_FILE_INFORMATION"]
         [::std::mem::size_of::<_BY_HANDLE_FILE_INFORMATION>() - 52usize];
@@ -186,6 +192,7 @@ pub struct _WIN32_FIND_STREAM_DATA {
     pub cStreamName: [WCHAR; 296usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _WIN32_FIND_STREAM_DATA"]
         [::std::mem::size_of::<_WIN32_FIND_STREAM_DATA>() - 600usize];
@@ -210,6 +217,7 @@ pub struct _UNICODE_STRING {
     pub Buffer: PWSTR,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _UNICODE_STRING"][::std::mem::size_of::<_UNICODE_STRING>() - 16usize];
     ["Alignment of _UNICODE_STRING"][::std::mem::align_of::<_UNICODE_STRING>() - 8usize];
@@ -230,6 +238,7 @@ pub struct _DOKAN_UNICODE_STRING_INTERMEDIATE {
     pub Buffer: [WCHAR; 1usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _DOKAN_UNICODE_STRING_INTERMEDIATE"]
         [::std::mem::size_of::<_DOKAN_UNICODE_STRING_INTERMEDIATE>() - 6usize];
@@ -253,6 +262,7 @@ pub struct _DOKAN_NOTIFY_PATH_INTERMEDIATE {
     pub Buffer: [WCHAR; 1usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _DOKAN_NOTIFY_PATH_INTERMEDIATE"]
         [::std::mem::size_of::<_DOKAN_NOTIFY_PATH_INTERMEDIATE>() - 12usize];
@@ -285,6 +295,7 @@ pub struct _DOKAN_ACCESS_STATE_INTERMEDIATE {
     pub UnicodeStringObjectTypeOffset: ULONG,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _DOKAN_ACCESS_STATE_INTERMEDIATE"]
         [::std::mem::size_of::<_DOKAN_ACCESS_STATE_INTERMEDIATE>() - 32usize];
@@ -341,6 +352,7 @@ pub struct _DOKAN_ACCESS_STATE {
     pub ObjectType: UNICODE_STRING,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _DOKAN_ACCESS_STATE"][::std::mem::size_of::<_DOKAN_ACCESS_STATE>() - 64usize];
     ["Alignment of _DOKAN_ACCESS_STATE"][::std::mem::align_of::<_DOKAN_ACCESS_STATE>() - 8usize];
@@ -376,6 +388,7 @@ pub struct _DOKAN_IO_SECURITY_CONTEXT_INTERMEDIATE {
     pub DesiredAccess: ACCESS_MASK,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _DOKAN_IO_SECURITY_CONTEXT_INTERMEDIATE"]
         [::std::mem::size_of::<_DOKAN_IO_SECURITY_CONTEXT_INTERMEDIATE>() - 36usize];
@@ -395,6 +408,7 @@ pub struct _DOKAN_IO_SECURITY_CONTEXT {
     pub DesiredAccess: ACCESS_MASK,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _DOKAN_IO_SECURITY_CONTEXT"]
         [::std::mem::size_of::<_DOKAN_IO_SECURITY_CONTEXT>() - 72usize];
@@ -421,6 +435,7 @@ pub union _DOKAN_RENAME_INFORMATION__bindgen_ty_1 {
     pub Flags: ULONG,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _DOKAN_RENAME_INFORMATION__bindgen_ty_1"]
         [::std::mem::size_of::<_DOKAN_RENAME_INFORMATION__bindgen_ty_1>() - 4usize];
@@ -432,6 +447,7 @@ const _: () = {
         [::std::mem::offset_of!(_DOKAN_RENAME_INFORMATION__bindgen_ty_1, Flags) - 0usize];
 };
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _DOKAN_RENAME_INFORMATION"]
         [::std::mem::size_of::<_DOKAN_RENAME_INFORMATION>() - 12usize];
@@ -462,6 +478,7 @@ pub struct _DOKAN_MOUNT_POINT_INFO {
     pub MountOptions: ULONG,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _DOKAN_MOUNT_POINT_INFO"]
         [::std::mem::size_of::<_DOKAN_MOUNT_POINT_INFO>() - 788usize];
@@ -491,6 +508,7 @@ pub struct _DOKAN_LOG_MESSAGE {
     pub Message: [CHAR; 1usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _DOKAN_LOG_MESSAGE"][::std::mem::size_of::<_DOKAN_LOG_MESSAGE>() - 8usize];
     ["Alignment of _DOKAN_LOG_MESSAGE"][::std::mem::align_of::<_DOKAN_LOG_MESSAGE>() - 4usize];
@@ -533,6 +551,7 @@ pub struct _DOKAN_OPTIONS {
     pub VolumeSecurityDescriptor: [CHAR; 16384usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _DOKAN_OPTIONS"][::std::mem::size_of::<_DOKAN_OPTIONS>() - 16432usize];
     ["Alignment of _DOKAN_OPTIONS"][::std::mem::align_of::<_DOKAN_OPTIONS>() - 8usize];
@@ -591,6 +610,7 @@ pub struct _DOKAN_FILE_INFO {
     pub WriteToEndOfFile: UCHAR,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _DOKAN_FILE_INFO"][::std::mem::size_of::<_DOKAN_FILE_INFO>() - 48usize];
     ["Alignment of _DOKAN_FILE_INFO"][::std::mem::align_of::<_DOKAN_FILE_INFO>() - 8usize];
@@ -839,6 +859,7 @@ pub struct _DOKAN_OPERATIONS {
     >,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     ["Size of _DOKAN_OPERATIONS"][::std::mem::size_of::<_DOKAN_OPERATIONS>() - 200usize];
     ["Alignment of _DOKAN_OPERATIONS"][::std::mem::align_of::<_DOKAN_OPERATIONS>() - 8usize];
