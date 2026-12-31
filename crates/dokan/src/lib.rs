@@ -27,7 +27,6 @@ mod file_system;
 mod file_system_handler;
 mod notify;
 mod operations;
-mod operations_helpers;
 pub mod status;
 mod to_file_time;
 mod types;

@@ -1,5 +1,6 @@
 use std::{
     any::Any,
+    cell::UnsafeCell,
     error::Error,
     fmt::{self, Display, Formatter},
     ptr,
@@ -7,7 +8,9 @@ use std::{
     time::Duration,
 };
 
-use crate::{RuntimeGuard, WRAPPER_VERSION, file_system_handler::FileSystemHandler, operations};
+use crate::{
+    RuntimeGuard, WRAPPER_VERSION, file_system_handler::FileSystemHandler, operations::Callbacks,
+};
 use bitflags::bitflags;
 use dokan_sys::{
     DOKAN_DRIVE_LETTER_ERROR, DOKAN_DRIVER_INSTALL_ERROR, DOKAN_ERROR, DOKAN_HANDLE,
@@ -203,14 +206,20 @@ impl Display for FileSystemMountError {
     }
 }
 
+/// What Dokany uses while the volume exists.
+///
+/// The value stays in one `Arc` from the mount to the close, so the address of
+/// each record is stable, and a move of the owner does not end the validity of
+/// the pointers that Dokany holds.
 struct MountState<FSH: FileSystemHandler> {
-    _runtime: RuntimeGuard,
-    // Boxed separately so the pointer stored in GlobalContext is stable.
+    // Dokany writes to the options at the start of a mount.
+    options: UnsafeCell<DOKAN_OPTIONS>,
+    operations: DOKAN_OPERATIONS,
     _handler: Arc<FSH>,
     _mount_point: U16CString,
     _unc_name: Option<U16CString>,
-    options: DOKAN_OPTIONS,
-    operations: DOKAN_OPERATIONS,
+    // The last field: the runtime outlives the other fields.
+    _runtime: RuntimeGuard,
 }
 
 /// An owned, configured filesystem ready to mount.
@@ -218,7 +227,7 @@ struct MountState<FSH: FileSystemHandler> {
 /// All strings and callback state are owned by this value. Nothing passed to
 /// [`new`](Self::new) is borrowed by Dokany.
 pub struct FileSystemMounter<FSH: FileSystemHandler> {
-    state: Box<MountState<FSH>>,
+    state: Arc<MountState<FSH>>,
 }
 
 impl<FSH: FileSystemHandler> FileSystemMounter<FSH> {
@@ -267,41 +276,14 @@ impl<FSH: FileSystemHandler> FileSystemMounter<FSH> {
                 .expect("Dokany's maximum security descriptor size fits in u32"),
             VolumeSecurityDescriptor: volume_security_descriptor,
         };
-        let operations = DOKAN_OPERATIONS {
-            ZwCreateFile: Some(operations::create_file::<FSH>),
-            Cleanup: Some(operations::cleanup::<FSH>),
-            CloseFile: Some(operations::close_file::<FSH>),
-            ReadFile: Some(operations::read_file::<FSH>),
-            WriteFile: Some(operations::write_file::<FSH>),
-            FlushFileBuffers: Some(operations::flush_file_buffers::<FSH>),
-            GetFileInformation: Some(operations::get_file_information::<FSH>),
-            FindFiles: Some(operations::find_files::<FSH>),
-            FindFilesWithPattern: Some(operations::find_files_with_pattern::<FSH>),
-            SetFileAttributesW: Some(operations::set_file_attributes::<FSH>),
-            SetFileTime: Some(operations::set_file_time::<FSH>),
-            DeleteFileW: Some(operations::delete_file::<FSH>),
-            DeleteDirectory: Some(operations::delete_directory::<FSH>),
-            MoveFileW: Some(operations::move_file::<FSH>),
-            SetEndOfFile: Some(operations::set_end_of_file::<FSH>),
-            SetAllocationSize: Some(operations::set_allocation_size::<FSH>),
-            LockFile: Some(operations::lock_file::<FSH>),
-            UnlockFile: Some(operations::unlock_file::<FSH>),
-            GetDiskFreeSpaceW: Some(operations::get_disk_free_space::<FSH>),
-            GetVolumeInformationW: Some(operations::get_volume_information::<FSH>),
-            Mounted: Some(operations::mounted::<FSH>),
-            Unmounted: Some(operations::unmounted::<FSH>),
-            GetFileSecurityW: Some(operations::get_file_security::<FSH>),
-            SetFileSecurityW: Some(operations::set_file_security::<FSH>),
-            FindStreams: Some(operations::find_streams::<FSH>),
-        };
         Self {
-            state: Box::new(MountState {
-                _runtime: RuntimeGuard::acquire(),
+            state: Arc::new(MountState {
+                options: UnsafeCell::new(raw_options),
+                operations: Callbacks::<FSH>::TABLE,
                 _handler: handler,
                 _mount_point: mount_point,
                 _unc_name: unc_name,
-                options: raw_options,
-                operations,
+                _runtime: RuntimeGuard::acquire(),
             }),
         }
     }
@@ -312,13 +294,18 @@ impl<FSH: FileSystemHandler> FileSystemMounter<FSH> {
     ///
     /// Returns a [`FileSystemMountError`] when Dokany cannot create or mount the
     /// configured filesystem.
-    pub fn mount(mut self) -> Result<FileSystem, FileSystemMountError> {
+    pub fn mount(self) -> Result<FileSystem, FileSystemMountError> {
         let mut instance = ptr::null_mut();
 
+        // SAFETY: Both records and the data that they name are in `state`,
+        // which outlives the instance: `FileSystem` owns it until the close,
+        // and after a failure Dokany ends its threads before it returns.
+        // Dokany writes to the options before it starts a thread, and the cell
+        // permits that. It only reads the operations.
         let result = unsafe {
             DokanCreateFileSystem(
-                &raw mut self.state.options,
-                &raw mut self.state.operations,
+                self.state.options.get(),
+                (&raw const self.state.operations).cast_mut(),
                 &raw mut instance,
             )
         };
@@ -340,7 +327,11 @@ fn duration_millis(duration: Duration) -> u32 {
     u32::try_from(duration.as_millis()).unwrap_or(u32::MAX)
 }
 
+// SAFETY: The raw pointers of the options name the strings and the handler that
+// the same value owns. They do not depend on a thread, and `FSH` is `Send` and
+// `Sync`.
 unsafe impl<FSH: FileSystemHandler> Send for MountState<FSH> {}
+// SAFETY: As for `Send`. After `mount`, the options do not change.
 unsafe impl<FSH: FileSystemHandler> Sync for MountState<FSH> {}
 
 /// A successfully mounted file system.
@@ -377,12 +368,8 @@ impl Drop for FileSystem {
 ///
 struct FileSystemInstance {
     raw: RwLock<Option<usize>>,
-    _state: Box<dyn Any + Send + Sync>,
+    _state: Arc<dyn Any + Send + Sync>,
 }
-
-// Dokany explicitly supports using an instance from multiple threads.
-unsafe impl Send for FileSystemInstance {}
-unsafe impl Sync for FileSystemInstance {}
 
 impl FileSystemInstance {
     fn raw(&self) -> DOKAN_HANDLE {
@@ -393,12 +380,15 @@ impl FileSystemInstance {
     }
 
     fn close(&self) {
-        if let Some(raw) = self
+        // Release the lock before the close. The close waits for the running
+        // callbacks, and a callback can take the lock to send a notification.
+        let raw = self
             .raw
             .write()
             .expect("filesystem handle lock poisoned")
-            .take()
-        {
+            .take();
+        if let Some(raw) = raw {
+            // SAFETY: The value is a live instance. `take` ensures one close.
             unsafe { DokanCloseHandle(raw as DOKAN_HANDLE) }
         }
     }

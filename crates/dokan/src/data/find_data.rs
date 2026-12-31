@@ -129,6 +129,8 @@ impl<T, TArg: Copy, TResult> RawFiller<'_, T, TArg, TResult> {
             return Ok(FillDataStatus::BufferFull);
         }
         let mut raw_data = data.to_raw_struct()?;
+        // SAFETY: The caller of `new` ensures that the function and its argument
+        // are valid. Dokany copies the entry.
         let result = unsafe { (self.callback)(&raw mut raw_data, self.argument) };
         if (self.accepted)(result) {
             Ok(FillDataStatus::Continue)
@@ -149,7 +151,11 @@ pub struct DirectoryFiller<'callback> {
 }
 
 impl DirectoryFiller<'_> {
-    pub(crate) fn new(callback: PFillFindData, argument: PDOKAN_FILE_INFO) -> Option<Self> {
+    /// # Safety
+    ///
+    /// `callback` and `argument` belong to one call of Dokany, and the filler
+    /// does not outlive that call.
+    pub(crate) unsafe fn new(callback: PFillFindData, argument: PDOKAN_FILE_INFO) -> Option<Self> {
         let callback: FillDirectoryCallback = callback?;
         Some(Self {
             raw: RawFiller {
@@ -203,7 +209,11 @@ pub struct StreamFiller<'callback> {
 }
 
 impl StreamFiller<'_> {
-    pub(crate) fn new(callback: PFillFindStreamData, argument: PVOID) -> Option<Self> {
+    /// # Safety
+    ///
+    /// `callback` and `argument` belong to one call of Dokany, and the filler
+    /// does not outlive that call.
+    pub(crate) unsafe fn new(callback: PFillFindStreamData, argument: PVOID) -> Option<Self> {
         let callback: FillStreamCallback = callback?;
         Some(Self {
             raw: RawFiller {
@@ -349,8 +359,9 @@ mod tests {
     #[test]
     fn directory_filler_stops_after_the_native_buffer_is_full() {
         CALLBACK_COUNT.store(0, Ordering::Relaxed);
-        let mut filler = DirectoryFiller::new(Some(full_directory_callback), ptr::null_mut())
-            .expect("callback is present");
+        let mut filler =
+            unsafe { DirectoryFiller::new(Some(full_directory_callback), ptr::null_mut()) }
+                .expect("callback is present");
         let data = find_data("entry");
 
         assert_eq!(filler.fill([data, data]), Ok(FillDataStatus::BufferFull));
@@ -360,8 +371,9 @@ mod tests {
 
     #[test]
     fn stream_filler_encodes_and_submits_a_borrowed_name() {
-        let mut filler = StreamFiller::new(Some(accepting_stream_callback), ptr::null_mut())
-            .expect("callback is present");
+        let mut filler =
+            unsafe { StreamFiller::new(Some(accepting_stream_callback), ptr::null_mut()) }
+                .expect("callback is present");
         let data = FindStreamData {
             size: 42,
             name: "::$DATA".into(),

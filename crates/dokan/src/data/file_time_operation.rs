@@ -18,95 +18,67 @@ pub enum FileTimeOperation {
 }
 
 impl FileTimeOperation {
-    /// Converts the nullable `FILETIME` pointer supplied by Dokany.
+    /// Convert the optional time that Dokany passes.
     ///
-    /// # Safety
-    ///
-    /// A non-null `time` must point to a readable, initialized [`FILETIME`].
-    pub(crate) unsafe fn from_raw(time: *const FILETIME) -> Self {
-        if time.is_null() {
-            return Self::DontChange;
-        }
-
-        // FILETIME is two little-endian 32-bit words. Reading its fields avoids
-        // relying on the layout of LARGE_INTEGER or using a transmute.
-        let time = unsafe { &*time };
-        let bits = u64::from(time.dwLowDateTime) | (u64::from(time.dwHighDateTime) << 32);
-        match bits {
+    /// Return `None` for a time that Windows cannot represent.
+    pub(crate) fn from_raw(time: Option<&FILETIME>) -> Option<Self> {
+        let Some(time) = time else {
+            return Some(Self::DontChange);
+        };
+        let ticks = u64::from(time.dwLowDateTime) | (u64::from(time.dwHighDateTime) << 32);
+        Some(match ticks {
             0 => Self::DontChange,
             u64::MAX => Self::DisableUpdate,
             value if value == u64::MAX - 1 => Self::ResumeUpdate,
             _ => {
-                let ticks = bits;
-                Self::SetTime(
-                    UNIX_EPOCH - FILETIME_OFFSET
-                        + Duration::from_micros(ticks / 10)
-                        + Duration::from_nanos(ticks % 10 * 100),
-                )
+                let since_epoch =
+                    Duration::from_micros(ticks / 10) + Duration::from_nanos(ticks % 10 * 100);
+                Self::SetTime((UNIX_EPOCH - FILETIME_OFFSET).checked_add(since_epoch)?)
             }
-        }
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::ptr;
-
     use super::*;
     use crate::to_file_time::split_u64;
 
-    fn raw_filetime(bits: u64) -> FILETIME {
-        let (low, high) = split_u64(bits);
-        FILETIME {
+    fn from_ticks(ticks: u64) -> Option<FileTimeOperation> {
+        let (low, high) = split_u64(ticks);
+        FileTimeOperation::from_raw(Some(&FILETIME {
             dwLowDateTime: low,
             dwHighDateTime: high,
+        }))
+    }
+
+    #[test]
+    fn control_values_are_not_times() {
+        assert_eq!(
+            FileTimeOperation::from_raw(None),
+            Some(FileTimeOperation::DontChange)
+        );
+        assert_eq!(from_ticks(0), Some(FileTimeOperation::DontChange));
+        assert_eq!(from_ticks(u64::MAX), Some(FileTimeOperation::DisableUpdate));
+        assert_eq!(
+            from_ticks(u64::MAX - 1),
+            Some(FileTimeOperation::ResumeUpdate)
+        );
+    }
+
+    #[test]
+    fn ticks_count_from_the_windows_epoch() {
+        let unix_epoch = FILETIME_OFFSET.as_secs() * 10_000_000;
+        for (ticks, time) in [
+            (unix_epoch, UNIX_EPOCH),
+            (unix_epoch + 1, UNIX_EPOCH + Duration::from_nanos(100)),
+        ] {
+            assert_eq!(from_ticks(ticks), Some(FileTimeOperation::SetTime(time)));
         }
     }
 
     #[test]
-    fn recognizes_filetime_control_values() {
-        let unchanged = raw_filetime(0);
-        let disabled = raw_filetime(u64::MAX);
-        let resumed = raw_filetime(u64::MAX - 1);
-
-        // SAFETY: Each non-null pointer refers to an initialized FILETIME that
-        // remains alive for the duration of the call.
-        unsafe {
-            assert_eq!(
-                FileTimeOperation::from_raw(ptr::null()),
-                FileTimeOperation::DontChange
-            );
-            assert_eq!(
-                FileTimeOperation::from_raw(&raw const unchanged),
-                FileTimeOperation::DontChange
-            );
-            assert_eq!(
-                FileTimeOperation::from_raw(&raw const disabled),
-                FileTimeOperation::DisableUpdate
-            );
-            assert_eq!(
-                FileTimeOperation::from_raw(&raw const resumed),
-                FileTimeOperation::ResumeUpdate
-            );
-        }
-    }
-
-    #[test]
-    fn converts_regular_filetime_ticks() {
-        let unix_epoch_ticks = FILETIME_OFFSET.as_secs() * 10_000_000;
-        let unix_epoch = raw_filetime(unix_epoch_ticks);
-        let one_tick_later = raw_filetime(unix_epoch_ticks + 1);
-
-        // SAFETY: Both pointers refer to initialized FILETIME values.
-        unsafe {
-            assert_eq!(
-                FileTimeOperation::from_raw(&raw const unix_epoch),
-                FileTimeOperation::SetTime(UNIX_EPOCH)
-            );
-            assert_eq!(
-                FileTimeOperation::from_raw(&raw const one_tick_later),
-                FileTimeOperation::SetTime(UNIX_EPOCH + Duration::from_nanos(100))
-            );
-        }
+    fn a_time_out_of_range_is_none() {
+        assert_eq!(from_ticks(1 << 63), None);
     }
 }

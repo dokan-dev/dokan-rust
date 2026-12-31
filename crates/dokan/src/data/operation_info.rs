@@ -21,9 +21,13 @@ pub struct OperationInfo<'a, FSH: FileSystemHandler> {
 impl<FSH: FileSystemHandler> OperationInfo<'_, FSH> {
     /// Wraps the operation record supplied by Dokany.
     ///
-    /// This constructor is crate-private because validity is guaranteed only
-    /// while Dokany is executing a callback.
-    pub(crate) fn new(file_info: PDOKAN_FILE_INFO) -> Self {
+    ///
+    /// # Safety
+    ///
+    /// `file_info` is the record of the current call of Dokany. Only this call
+    /// uses it. The value does not outlive the call, and `FSH` is the type of
+    /// the handler that the mount options name.
+    pub(crate) unsafe fn new(file_info: PDOKAN_FILE_INFO) -> Self {
         OperationInfo {
             file_info: NonNull::new(file_info).expect("Dokany supplied a null DOKAN_FILE_INFO"),
             _callback: PhantomData,
@@ -46,6 +50,16 @@ impl<FSH: FileSystemHandler> OperationInfo<'_, FSH> {
         NonNull::new(self.file_info().Context as *mut FSH::Context)
             .map(|context| unsafe { context.as_ref() })
             .ok_or(status::INVALID_HANDLE)
+    }
+
+    /// Store what the handler returned for a new file.
+    pub(crate) fn set_context(&mut self, context: FSH::Context, is_dir: bool) {
+        self.drop_context();
+        // SAFETY: See `new`. The exclusive borrow ends each reference to the
+        // record.
+        let info = unsafe { self.file_info.as_mut() };
+        info.Context = Box::into_raw(Box::new(context)) as u64;
+        info.IsDirectory = is_dir.into();
     }
 
     pub(crate) fn drop_context(&mut self) {
