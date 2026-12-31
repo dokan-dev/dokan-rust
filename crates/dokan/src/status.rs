@@ -6,7 +6,7 @@
 use crate::NtStatus;
 
 const fn from_u32_bits(value: u32) -> NtStatus {
-	NtStatus::from_raw(i32::from_ne_bytes(value.to_ne_bytes()))
+    NtStatus::from_raw(i32::from_ne_bytes(value.to_ne_bytes()))
 }
 
 /// The operation completed successfully.

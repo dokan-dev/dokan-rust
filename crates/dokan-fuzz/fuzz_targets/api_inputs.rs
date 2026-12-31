@@ -6,7 +6,7 @@ use libfuzzer_sys::fuzz_target;
 
 #[cfg(fuzzing)]
 fuzz_target!(|data: &[u8]| {
-	dokan_fuzz::exercise_api_inputs(data);
+    dokan_fuzz::exercise_api_inputs(data);
 });
 
 #[cfg(not(fuzzing))]

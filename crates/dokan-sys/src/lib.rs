@@ -15,23 +15,23 @@
 // bindgen mirrors C identifiers verbatim and many declarations have no upstream
 // documentation comments. Keep the exception scoped to generated code.
 #[allow(
-	missing_docs,
-	non_camel_case_types,
-	non_snake_case,
-	non_upper_case_globals,
-	rustdoc::bare_urls,
-	unsafe_op_in_unsafe_fn,
-	clippy::pedantic,
-	reason = "generated directly from Dokany C headers"
+    missing_docs,
+    non_camel_case_types,
+    non_snake_case,
+    non_upper_case_globals,
+    rustdoc::bare_urls,
+    unsafe_op_in_unsafe_fn,
+    clippy::pedantic,
+    reason = "generated directly from Dokany C headers"
 )]
 mod bindings;
 
 /// Raw Win32 types and constants needed by the generated Dokany API.
 #[allow(
-	missing_docs,
-	non_camel_case_types,
-	clippy::unreadable_literal,
-	reason = "names and values mirror constants from the Windows SDK"
+    missing_docs,
+    non_camel_case_types,
+    clippy::unreadable_literal,
+    reason = "names and values mirror constants from the Windows SDK"
 )]
 pub mod win32;
 
