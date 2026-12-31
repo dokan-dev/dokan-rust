@@ -2,3 +2,7 @@
 **/target/
 **/*.rs.bk
 .idea/
+__pycache__/
+
+# The Cargo configuration of one checkout.
+/.cargo/config.toml

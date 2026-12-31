@@ -1,0 +1,32 @@
+minimum_prek_version = "0.4.14"
+default_install_hook_types = ["pre-push"]
+
+[[repos]]
+repo = "local"
+
+[[repos.hooks]]
+id = "cargo-fmt"
+name = "cargo fmt --all -- --check"
+entry = "cargo fmt --all -- --check"
+language = "system"
+pass_filenames = false
+always_run = true
+stages = ["pre-push"]
+
+[[repos.hooks]]
+id = "cargo-clippy"
+name = "cargo clippy --workspace --all-targets --all-features --locked -- -D warnings"
+entry = "cargo clippy --workspace --all-targets --all-features --locked -- -D warnings"
+language = "system"
+pass_filenames = false
+always_run = true
+stages = ["pre-push"]
+
+[[repos.hooks]]
+id = "workspace-policy"
+name = "python scripts/check_workspace_policy.py"
+entry = "python scripts/check_workspace_policy.py"
+language = "system"
+pass_filenames = false
+always_run = true
+stages = ["pre-push"]

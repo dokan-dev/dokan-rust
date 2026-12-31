@@ -1,0 +1,51 @@
+[tools]
+rust = "stable"
+prek = "latest"
+"cargo:cargo-nextest" = "latest"
+"cargo:cargo-deny" = "latest"
+python = "latest"
+
+# The pre-push hooks of prek.toml run these commands.
+[tasks.lint]
+description = "Formatting, Clippy and the workspace policy"
+shell = "sh -c"
+run = [
+    'cargo fmt --all -- --check',
+    'cargo clippy --workspace --all-targets --all-features --locked -- -D warnings',
+    'python scripts/check_workspace_policy.py',
+]
+
+# Every check before a merge.
+[tasks.ci]
+description = "Every check"
+shell = "sh -c"
+env = { RUSTDOCFLAGS = "-D warnings" }
+run = [
+    'python scripts/check_workspace_policy.py --self-test',
+    'python scripts/check_workspace_policy.py',
+    'cargo fmt --all -- --check',
+    'cargo clippy --workspace --all-targets --locked -- -D warnings',
+    'cargo clippy --workspace --all-targets --all-features --locked -- -D warnings',
+    'cargo nextest run --workspace --all-features --locked --no-fail-fast',
+    'cargo test --workspace --all-features --locked --doc',
+    'cargo doc --workspace --all-features --locked --no-deps',
+    'cargo deny --locked check',
+]
+
+[tasks.msrv]
+description = "Check with the oldest supported Rust"
+shell = "sh -c"
+run = '''
+msrv="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
+rustup toolchain install "$msrv" --profile minimal
+cargo "+$msrv" check --workspace --all-targets --all-features --locked
+'''
+
+[tasks.package]
+description = "Build the packages for crates.io, and compile them"
+run = "cargo package -p dokan-sys -p dokan --locked"
+
+[tasks.bindings]
+description = "Write the bindings again (needs LLVM and the Windows SDK)"
+shell = "sh -c"
+run = ['cargo run -p dokan-bindgen --locked', 'cargo fmt --all']

@@ -31,9 +31,6 @@ include = [
     "/src/dokany/sys/public.h",
 ]
 
-[badges]
-appveyor = { repository = "Liryna/dokan-rust" }
-
 [build-dependencies]
 cc.workspace = true
 

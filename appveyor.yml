@@ -82,6 +82,8 @@ install:
       & "$Env:TEMP\rustup-init.exe" -y --default-host "$Env:ARCH-pc-windows-$Env:TOOLCHAIN" --default-toolchain $RustVersion
       CheckLastExitCode
       $Env:PATH = "$Env:PATH;C:\Users\appveyor\.cargo\bin"
+      # This value wins over rust-toolchain.toml.
+      $Env:RUSTUP_TOOLCHAIN = $RustVersion
       if ($Env:QUALITY_GATES -eq "true") {
           ExecuteExe rustup component add clippy rustfmt
           ExecuteExe rustup component add llvm-tools-preview
@@ -100,10 +102,9 @@ before_build:
       }
   - ps: |
       if ($Env:QUALITY_GATES -eq "true") {
-          & .\scripts\check-workspace-policy.ps1
-          CheckLastExitCode
+          ExecuteExe py -3 .\scripts\check_workspace_policy.py
           ExecuteExe cargo fmt --all -- --check
-          ExecuteExe cargo clippy --workspace --all-targets --all-features --locked
+          ExecuteExe -- cargo clippy --workspace --all-targets --all-features --locked '--' -D warnings
           ExecuteExe cargo deny --locked check
           ExecuteExe cargo package -p dokan-sys -p dokan --locked
       }

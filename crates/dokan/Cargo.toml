@@ -13,20 +13,18 @@ license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
-[badges]
-appveyor = { repository = "Liryna/dokan-rust" }
-
 [features]
 default = []
 windows-interop = ["dep:windows"]
 
-[dependencies]
+# On other systems, the crate is empty.
+[target.'cfg(windows)'.dependencies]
 bitflags.workspace = true
 dokan-sys.workspace = true
 widestring.workspace = true
 windows = { workspace = true, features = ["Win32_Foundation"], optional = true }
 
-[dev-dependencies]
+[target.'cfg(windows)'.dev-dependencies]
 clap.workspace = true
 ctrlc.workspace = true
 windows-sys = { workspace = true, features = [
