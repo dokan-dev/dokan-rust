@@ -61,8 +61,7 @@ mise run ci      # each check
 
 [AGENTS.md](AGENTS.md) holds the rules for a change, and [RELEASING.md](RELEASING.md) the steps of
 a release. The driver tests mount the drives `Y:` and `Z:`. Without a driver, they print a message
-and pass. Set
-`DOKAN_REQUIRE_DRIVER=1` to make them fail instead.
+and pass. Set `DOKAN_REQUIRE_DRIVER=1` to make them fail instead.
 
 ## License
 

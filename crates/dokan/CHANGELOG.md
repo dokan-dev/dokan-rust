@@ -9,9 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.5.0] - unreleased
 
-The API changes in many places. The
-[migration guide](https://github.com/dokan-dev/dokan-rust/blob/master/MIGRATION.md) maps each item of
-0.3.1 and 0.4.0 to the new one.
+This is a breaking release, and the first one after 0.3.1. The API changes in many places. The
+[migration guide](https://github.com/dokan-dev/dokan-rust/blob/master/MIGRATION.md) maps the items of 0.3.1,
+and of the unpublished 0.4.0, to the new ones. The changes of [0.4.0](#040---not-published) are also
+part of this release.
 
 ### Added
 
@@ -75,10 +76,10 @@ The API changes in many places. The
 - `list_mount_points(true)` returned empty entries for the volumes without a UNC name.
 - The crate builds for x86 again.
 
-## [0.4.0] - 2026-08-07
+## 0.4.0 - not published
 
-See the [migration guide](https://github.com/dokan-dev/dokan-rust/blob/dokan@v0.4.0/MIGRATION.md)
-for the complete upgrade guide.
+This version was never published to crates.io. Version 0.5.0 is the first release after 0.3.1, and it
+contains these changes.
 
 ### Added
 
@@ -142,7 +143,6 @@ for the complete upgrade guide.
 - Access to dangling pointer caused panic when the file system handle was used.  
   It's the reason for `FileSystemMounter`, which keeps needed variables onto the stack.
 
-[unreleased]: https://github.com/dokan-dev/dokan-rust/compare/dokan@v0.5.0...HEAD
-[0.5.0]: https://github.com/dokan-dev/dokan-rust/compare/dokan@v0.4.0...dokan@v0.5.0
-[0.4.0]: https://github.com/dokan-dev/dokan-rust/compare/dokan@v0.3.1...dokan@v0.4.0
-[0.3.1]: https://github.com/dokan-dev/dokan-rust/releases/tag/dokan@v0.3.1
+[unreleased]: https://github.com/dokan-dev/dokan-rust/compare/dokan@0.5.0...HEAD
+[0.5.0]: https://github.com/dokan-dev/dokan-rust/compare/dokan@0.3.1...dokan@0.5.0
+[0.3.1]: https://github.com/dokan-dev/dokan-rust/releases/tag/dokan@0.3.1

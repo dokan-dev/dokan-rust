@@ -1,6 +1,8 @@
 # Migration
 
-This guide leads to version 0.5 of `dokan` and `dokan-sys` from version 0.3.1 and from version 0.4.0.
+This guide leads to version 0.5 of `dokan` and `dokan-sys`. Version 0.5 is the first release after
+0.3.1 on crates.io. The guide also covers 0.4.0, which was only in the repository. If you come from
+0.3.1, ignore the parts that name only 0.4.
 
 ## A drop unmounts the volume
 
@@ -211,6 +213,7 @@ filler.push(&FindData { attributes, name: name.into(), .. })?;
 | `FindData::file_name: U16CString` (0.3) | `FindData::name: WideStringRef`, from UTF-8 or UTF-16 |
 | `FindData::file_size`, `FileInfo::file_size` | `size`, as in `FindStreamData` |
 | `FindStreamData::size: i64` | `u64` |
+| `FindStreamData::name: U16CString` (0.3) | `WideStringRef` |
 | `FillDataError::BufferFull` (0.3), `FillDataStatus` (0.4) | removed. The filler ignores entries that do not fit. Use `is_full` to stop early. |
 | `FillDataError::EmbeddedNull` (0.4) | `FillDataError::EmbeddedNul` |
 | `FillDataResult` | `Result<(), FillDataError>` |
@@ -283,12 +286,12 @@ In 0.3, flags were integers of `winapi`. Since 0.4, they are the types `AccessRi
 | `DebugStream::Stdout` | `DebugStream::Debugger`. Dokany never used the standard output. |
 
 `WRAPPER_VERSION`, `DRIVER_NAME`, `NP_NAME`, `MAJOR_API_VERSION` and `is_name_in_expression` did not
-change. `DeviceType`, `MountError`, `FillDataError`, `RequestError`, `CreateFileRequest` and
-`MountPoint` are `#[non_exhaustive]`.
+change. `DeviceType`, `MountError`, `FillDataError`, `RequestError`, `CreateFileRequest`,
+`Win32CreateFlags` and `MountPoint` are `#[non_exhaustive]`.
 
 ## dokan-sys
 
-Nothing changed from 0.4.0 to 0.5. From 0.3.1:
+From 0.4.0 to 0.5, only `DOKAN_VERSION` changed, from 230 to 231. From 0.3.1:
 
 - The types come from the C headers, not from `winapi` and `libc`. The crate exports aliases such as
   `BOOL`, `HANDLE` and `NTSTATUS`.

@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.5.0] - unreleased
 
+This is a breaking release, and the first one after 0.3.1. The changes of
+[0.4.0](#040---not-published) are also part of it. The
+[migration guide](https://github.com/dokan-dev/dokan-rust/blob/master/MIGRATION.md#dokan-sys) lists what differs
+from 0.3.1.
+
 ### Added
 
 - Support for `aarch64-pc-windows-msvc`.
@@ -30,7 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The build script runs again if the DLL in `DOKAN_DLL_OUTPUT_PATH` is missing
   ([#21](https://github.com/dokan-dev/dokan-rust/issues/21)).
 
-## [0.4.0] - 2026-08-07
+## 0.4.0 - not published
+
+This version was never published to crates.io. Version 0.5.0 is the first release after 0.3.1, and it
+contains these changes.
 
 ### Added
 
@@ -64,7 +72,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Upgrade to **Dokan 2.0.6**.
 
-[unreleased]: https://github.com/dokan-dev/dokan-rust/compare/dokan-sys@v0.5.0...HEAD
-[0.5.0]: https://github.com/dokan-dev/dokan-rust/compare/dokan-sys@v0.4.0...dokan-sys@v0.5.0
-[0.4.0]: https://github.com/dokan-dev/dokan-rust/compare/dokan-sys@v0.3.1...dokan-sys@v0.4.0
-[0.3.1]: https://github.com/dokan-dev/dokan-rust/releases/tag/dokan-sys@v0.3.1
+[unreleased]: https://github.com/dokan-dev/dokan-rust/compare/dokan-sys@0.5.0...HEAD
+[0.5.0]: https://github.com/dokan-dev/dokan-rust/compare/dokan-sys@0.3.1...dokan-sys@0.5.0
+[0.3.1]: https://github.com/dokan-dev/dokan-rust/releases/tag/dokan-sys@0.3.1

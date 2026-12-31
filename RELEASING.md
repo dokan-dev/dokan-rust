@@ -37,5 +37,6 @@ cargo publish -p dokan --locked
 ```
 
 `dokan` needs `dokan-sys`, so the order matters. Tag the published commit with
-`dokan-sys@v<version>` and `dokan@v<version>`. AppVeyor then updates the documentation at
+`dokan-sys@<version>` and `dokan@<version>`, without the build metadata, for example `dokan@0.5.0`. The
+links in the changelogs use these tags. AppVeyor then updates the documentation at
 `dokan-dev.github.io`. Check that docs.rs built both crates.
