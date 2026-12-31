@@ -8,35 +8,17 @@ environment:
   RUSTDOCFLAGS: -D warnings
   AccessTokenDokanDoc:
     secure: Z5/daTZ6OJaDbslmhxSxxB6leKaqHTnTbISy153Y4cdJm/oTAbDHaofb9TqvKXV1
+  # GitHub Actions tests GNU and ARM64.
   matrix:
-    - ARCH: x86_64
-      TOOLCHAIN: msvc
+    - TARGET: x86_64-pc-windows-msvc
       QUALITY_GATES: "true"
       UPLOAD_DOC: "true"
-    - ARCH: x86_64
-      TOOLCHAIN: msvc
+    - TARGET: x86_64-pc-windows-msvc
       USE_INSTALLED_LIB: "true"
-    - ARCH: x86_64
-      TOOLCHAIN: msvc
+    - TARGET: x86_64-pc-windows-msvc
       RUST_VERSION: "1.85.0"
-    - ARCH: i686
-      TOOLCHAIN: msvc
-    - ARCH: i686
-      TOOLCHAIN: msvc
-      USE_INSTALLED_LIB: "true"
-    - ARCH: x86_64
-      BITS: "64"
-      TOOLCHAIN: gnu
-    - ARCH: x86_64
-      BITS: "64"
-      TOOLCHAIN: gnu
-      USE_INSTALLED_LIB: "true"
-    - ARCH: i686
-      BITS: "32"
-      TOOLCHAIN: gnu
-    - ARCH: i686
-      BITS: "32"
-      TOOLCHAIN: gnu
+    - TARGET: i686-pc-windows-msvc
+    - TARGET: i686-pc-windows-msvc
       USE_INSTALLED_LIB: "true"
 
 os: Visual Studio 2022
@@ -66,7 +48,7 @@ init:
       }
 
 install:
-  - ps: &download-dokany |
+  - ps: |
       Invoke-WebRequest https://github.com/dokan-dev/dokany/releases/download/v2.3.1.1000/DokanSetup.exe -OutFile "$Env:TEMP\DokanSetup.exe"
       Start-Process "$Env:TEMP\DokanSetup.exe" -ArgumentList '/quiet /norestart' -Wait
 
@@ -85,11 +67,17 @@ install:
   - ps: |
       Invoke-WebRequest https://win.rustup.rs/x86_64 -OutFile "$Env:TEMP\rustup-init.exe"
       $RustVersion = if ($Env:RUST_VERSION) { $Env:RUST_VERSION } else { "stable" }
-      & "$Env:TEMP\rustup-init.exe" -y --default-host "$Env:ARCH-pc-windows-$Env:TOOLCHAIN" --default-toolchain $RustVersion
+      & "$Env:TEMP\rustup-init.exe" -y --default-host x86_64-pc-windows-msvc --default-toolchain $RustVersion
       CheckLastExitCode
       $Env:PATH = "$Env:PATH;C:\Users\appveyor\.cargo\bin"
       # This value wins over rust-toolchain.toml.
       $Env:RUSTUP_TOOLCHAIN = $RustVersion
+      # Rust has no compiler that runs on x86. Leave the variable out for x64,
+      # because it moves the documentation out of target\doc.
+      if ($Env:TARGET -ne 'x86_64-pc-windows-msvc') {
+          ExecuteExe rustup target add $Env:TARGET
+          $Env:CARGO_BUILD_TARGET = $Env:TARGET
+      }
       if ($Env:QUALITY_GATES -eq "true") {
           ExecuteExe rustup component add clippy rustfmt
           ExecuteExe rustup component add llvm-tools-preview
@@ -152,29 +140,3 @@ deploy_script:
       } else {
           Write-Host -ForegroundColor Green "No documentation changes detected."
       }
-
-for:
-  - matrix:
-      only:
-        - TOOLCHAIN: gnu
-
-    install:
-      - ps: *download-dokany
-      - ps: |
-          function ExecuteBash($SCRIPT) {
-            & "C:\msys64\mingw$Env:BITS.exe" -c $SCRIPT
-          }
-
-          ExecuteBash @"
-          pacman -Syu --noconfirm --noprogressbar
-          pacman -Syu --needed --noconfirm --noprogressbar
-          pacman -S mingw-w64-$ARCH-rust
-          "@
-
-    build_script:
-      - ps: ExecuteBash 'cargo build --release --workspace --all-targets --all-features --locked'
-      - ps: ExecuteBash 'cargo doc --release --workspace --all-features --locked --no-deps'
-
-    test_script:
-      - ps: ExecuteBash 'cargo test --release --workspace --all-features --locked -- --test-threads=1'
-      - ps: ExecuteBash 'cargo test --release --workspace --all-features --locked -- --ignored --test-threads=1'

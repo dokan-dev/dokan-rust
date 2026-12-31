@@ -115,6 +115,10 @@ fn build_library(library: &str, directory: &Path) -> PathBuf {
     let dll = directory.join(format!("{library}.dll"));
     let import_library = directory.join(format!("{library}.lib"));
     let compiler = cc::Build::new().get_compiler();
+    // GNU for x86 exports `DokanInit@0`, but the DLL of the installer has the
+    // name `DokanInit`. A program must be able to use both DLLs.
+    let decorated = !compiler.is_like_msvc() && variable("CARGO_CFG_TARGET_ARCH") == "x86";
+    let exports = directory.join(format!("{library}.def"));
     let mut command: Command = compiler.to_command();
     command
         .args(["-D_WINDLL", "-D_EXPORTING", "-DUNICODE", "-D_UNICODE"])
@@ -136,14 +140,57 @@ fn build_library(library: &str, directory: &Path) -> PathBuf {
             .arg(&dll)
             .args(sources)
             .arg(format!("-Wl,--out-implib,{}", import_library.display()));
+        if decorated {
+            command
+                .arg("-Wl,--kill-at")
+                .arg(format!("-Wl,--output-def,{}", exports.display()));
+        }
     }
-    // Cargo shows the output of the compiler when the script fails.
+    run(&mut command);
+    if decorated {
+        write_import_library(&compiler, &exports, &dll, &import_library);
+    }
+    dll
+}
+
+/// Write an import library with the symbol `DokanInit@0` for the linker and the
+/// name `DokanInit` for the DLL.
+///
+/// `exports` is the definition file that the linker wrote for the DLL.
+fn write_import_library(compiler: &cc::Tool, exports: &Path, dll: &Path, import_library: &Path) {
+    // Change `DokanInit = DokanInit@0 @70` to `DokanInit@0 @70`.
+    let definitions: String = fs::read_to_string(exports)
+        .expect("read the exports of the Dokany DLL")
+        .lines()
+        .map(|line| line.split_once(" = ").map_or(line, |(_, symbol)| symbol))
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    fs::write(exports, definitions).expect("write the exports of the Dokany DLL");
+
+    let dlltool = compiler
+        .to_command()
+        .arg("-print-prog-name=dlltool")
+        .output()
+        .expect("ask the compiler for dlltool");
+    let dlltool = String::from_utf8(dlltool.stdout).expect("the path of dlltool is UTF-8");
+    let name = dll.file_name().expect("the DLL has a name");
+    run(Command::new(dlltool.trim())
+        .arg("--kill-at")
+        .arg("--input-def")
+        .arg(exports)
+        .arg("--dllname")
+        .arg(name)
+        .arg("--output-lib")
+        .arg(import_library));
+}
+
+/// Run a tool of the C compiler. Cargo shows its output when the script fails.
+fn run(command: &mut Command) {
     let status = command
         .status()
-        .unwrap_or_else(|error| panic!("start {}: {error}", compiler.path().display()));
+        .unwrap_or_else(|error| panic!("start {command:?}: {error}"));
     assert!(
         status.success(),
         "the build of the Dokany library failed: {status}"
     );
-    dll
 }

@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The crate builds for x86 again. The checks of the layout were only valid for 64 bits.
+- A program for `i686-pc-windows-gnu` starts with the DLL of the Dokany setup program, also if
+  `dokan-sys` built the library. Before, it looked for names such as `DokanInit@0`.
 - docs.rs can build the documentation. The build script does not need a C toolchain there.
 - The build script runs again if the DLL in `DOKAN_DLL_OUTPUT_PATH` is missing
   ([#21](https://github.com/dokan-dev/dokan-rust/issues/21)).

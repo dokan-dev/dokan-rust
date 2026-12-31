@@ -27,7 +27,7 @@ Use Windows with the Dokany driver of the new version.
 3. Run `mise run ci`, `mise run msrv` and `mise run package`.
 4. Run the test of the timeout, which is slow: `cargo test -p dokan --test driver -- --ignored`.
 5. Run the fuzz test for ten minutes: `mise run fuzz -- --seconds 600`.
-6. Wait for GitHub Actions and AppVeyor. AppVeyor also tests GNU for x86.
+6. Wait for GitHub Actions and AppVeyor.
 
 ## Publish
 

@@ -19,7 +19,7 @@ env:
   # The setup program to test with. Its last number is not in Cargo.toml.
   DOKANY_RELEASE: v2.3.1.1000
 
-# The test jobs install the Dokany driver. AppVeyor also covers x86 GNU.
+# The test jobs install the Dokany driver.
 jobs:
   lint:
     name: format, Clippy and policy
@@ -48,6 +48,7 @@ jobs:
           - x86_64-pc-windows-msvc
           - i686-pc-windows-msvc
           - x86_64-pc-windows-gnu
+          - i686-pc-windows-gnu
           - aarch64-pc-windows-msvc
         # `installed` links the import library of the setup program, and
         # `bundled` builds the library from the sources in dokan-sys.
@@ -91,6 +92,18 @@ jobs:
           Remove-Item C:\Windows\SysWOW64\dokan2.dll -ErrorAction SilentlyContinue
           "DOKAN_DLL_OUTPUT_PATH=$Env:RUNNER_TEMP\dokany" >> $Env:GITHUB_ENV
           "$Env:RUNNER_TEMP\dokany" >> $Env:GITHUB_PATH
+      # The runner has GCC only for x64. Rust uses MSVCRT for this target.
+      - name: Install GCC for x86
+        if: matrix.target == 'i686-pc-windows-gnu'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: 16.2.0posix-14.0.0-msvcrt-r2
+        run: |
+          cd "$RUNNER_TEMP"
+          gh release download "$RELEASE" -R brechtsanders/winlibs_mingw -p 'winlibs-i686-posix-dwarf-*.7z'
+          7z x -bso0 winlibs-i686-*.7z
+          echo "$RUNNER_TEMP\\mingw32\\bin" >> "$GITHUB_PATH"
       - run: rustup toolchain install
       - run: rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
