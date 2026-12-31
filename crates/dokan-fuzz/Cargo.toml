@@ -1,0 +1,28 @@
+[package]
+name = "dokan-fuzz"
+version.workspace = true
+authors.workspace = true
+description = "Fuzz tests for dokan"
+repository.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Only cargo-fuzz sets this cfg. Without it, the programs are empty.
+[target.'cfg(fuzzing)'.dependencies]
+dokan.workspace = true
+libfuzzer-sys.workspace = true
+
+[[bin]]
+name = "callbacks"
+path = "fuzz_targets/callbacks.rs"
+test = false
+doc = false
+bench = false
+
+[lints]
+workspace = true

@@ -1,0 +1,42 @@
+[package]
+name = "dokan-sys"
+version.workspace = true
+authors.workspace = true
+description = "Raw FFI bindings for Dokan (user mode file system library for Windows)"
+homepage.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/dokan-sys"
+keywords = ["ffi", "dokan", "bindings", "driver", "filesystem"]
+categories = ["external-ffi-bindings"]
+readme = "README.md"
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+links = "dokan"
+build = "build.rs"
+include = [
+    "/CHANGELOG.md",
+    "/LICENSE",
+    "/README.md",
+    "/build.rs",
+    "/src/bindings.rs",
+    "/src/lib.rs",
+    "/src/win32.rs",
+    "/src/dokany/dokan/*.c",
+    "/src/dokany/dokan/*.def",
+    "/src/dokany/dokan/*.h",
+    "/src/dokany/dokan/*.i",
+    "/src/dokany/license.lgpl.txt",
+    "/src/dokany/license.mit.txt",
+    "/src/dokany/sys/public.h",
+]
+
+[build-dependencies]
+cc.workspace = true
+
+[package.metadata.docs.rs]
+default-target = "x86_64-pc-windows-msvc"
+targets = ["aarch64-pc-windows-msvc", "i686-pc-windows-msvc"]
+
+[lints]
+workspace = true

@@ -1,0 +1,42 @@
+[package]
+name = "dokan"
+version.workspace = true
+authors.workspace = true
+description = "Rust-friendly wrapper for Dokan (user mode file system library for Windows)"
+homepage.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/dokan"
+keywords = ["dokan", "bindings", "driver", "filesystem"]
+categories = ["filesystem", "os::windows-apis"]
+readme = "README.md"
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+# On other systems, the crate is empty.
+[target.'cfg(windows)'.dependencies]
+bitflags.workspace = true
+dokan-sys.workspace = true
+widestring.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+clap.workspace = true
+ctrlc.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Memory",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
+
+[package.metadata.docs.rs]
+default-target = "x86_64-pc-windows-msvc"
+targets = ["aarch64-pc-windows-msvc", "i686-pc-windows-msvc"]
+
+[lints]
+workspace = true

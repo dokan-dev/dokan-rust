@@ -1,0 +1,199 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch makes the run obsolete.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # The setup program to test with. Its last number is not in Cargo.toml.
+  DOKANY_RELEASE: v2.3.1.1000
+
+# The test jobs install the Dokany driver.
+jobs:
+  lint:
+    name: format, Clippy and policy
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      # The channel and the components come from rust-toolchain.toml.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: python scripts/check_workspace_policy.py --self-test
+      - run: python scripts/check_workspace_policy.py
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+  test:
+    name: test (${{ matrix.target }}, ${{ matrix.library }} library)
+    runs-on: ${{ matrix.target == 'aarch64-pc-windows-msvc' && 'windows-11-arm' || 'windows-latest' }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-pc-windows-msvc
+          - i686-pc-windows-msvc
+          - x86_64-pc-windows-gnu
+          - i686-pc-windows-gnu
+          - aarch64-pc-windows-msvc
+        # `installed` links the import library of the setup program, and
+        # `bundled` builds the library from the sources in dokan-sys.
+        library: [bundled, installed]
+    env:
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
+      # Without this, the driver tests pass on a system without the driver.
+      DOKAN_REQUIRE_DRIVER: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - name: Install Dokany
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $Setup = "$Env:RUNNER_TEMP\DokanSetup.exe"
+          $Log = "$Env:RUNNER_TEMP\dokan-setup.log"
+          Invoke-WebRequest "https://github.com/dokan-dev/dokany/releases/download/$Env:DOKANY_RELEASE/DokanSetup.exe" -OutFile $Setup
+          $Process = Start-Process $Setup -ArgumentList '/quiet', '/norestart', '/log', $Log -Wait -PassThru
+          # 3010 asks for a restart.
+          if ($Process.ExitCode -notin 0, 3010) {
+            Get-Content $Log -Tail 60
+            throw "the setup program failed with code $($Process.ExitCode)"
+          }
+      - name: Use the installed library
+        if: matrix.library == 'installed'
+        shell: pwsh
+        run: |
+          $Variables = [Environment]::GetEnvironmentVariables('Machine').GetEnumerator() |
+            Where-Object Name -like 'DokanLibrary2_LibraryPath_*'
+          if (-not $Variables) { throw 'the setup program set no library path' }
+          $Variables | ForEach-Object { "$($_.Name)=$($_.Value)" >> $Env:GITHUB_ENV }
+      # Windows would find the installed DLL first. Cargo does not put the
+      # directory of the built DLL in the path of the documentation tests.
+      - name: Use the bundled library
+        if: matrix.library == 'bundled'
+        shell: pwsh
+        run: |
+          Remove-Item C:\Windows\System32\dokan2.dll
+          Remove-Item C:\Windows\SysWOW64\dokan2.dll -ErrorAction SilentlyContinue
+          "DOKAN_DLL_OUTPUT_PATH=$Env:RUNNER_TEMP\dokany" >> $Env:GITHUB_ENV
+          "$Env:RUNNER_TEMP\dokany" >> $Env:GITHUB_PATH
+      # The runner has GCC only for x64. Rust uses MSVCRT for this target.
+      - name: Install GCC for x86
+        if: matrix.target == 'i686-pc-windows-gnu'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: 16.2.0posix-14.0.0-msvcrt-r2
+        run: |
+          cd "$RUNNER_TEMP"
+          gh release download "$RELEASE" -R brechtsanders/winlibs_mingw -p 'winlibs-i686-posix-dwarf-*.7z'
+          7z x -bso0 winlibs-i686-*.7z
+          echo "$RUNNER_TEMP\\mingw32\\bin" >> "$GITHUB_PATH"
+      - run: rustup toolchain install
+      - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}-${{ matrix.library }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - run: cargo nextest run --workspace --all-features --locked --no-fail-fast --run-ignored all
+      - run: cargo test --workspace --all-features --locked --doc
+
+  fuzz:
+    name: fuzz test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - run: rustup toolchain install nightly --profile minimal --component clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: fuzz
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      # The other jobs do not compile the code of the fuzz test.
+      - run: cargo +nightly clippy -p dokan -p dokan-fuzz --locked -- -D warnings
+        env:
+          RUSTFLAGS: --cfg fuzzing
+          CARGO_TARGET_DIR: target/fuzz-clippy
+      # Each run starts with the inputs that the last one found.
+      - uses: actions/cache@v6
+        with:
+          path: crates/dokan-fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+      - run: python scripts/fuzz.py --seconds 180
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: fuzz-failures
+          path: crates/dokan-fuzz/artifacts
+          if-no-files-found: ignore
+
+  msrv:
+    name: minimum Rust version
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: Swatinem/rust-cache@v2
+      - name: Check with the rust-version of Cargo.toml
+        run: |
+          msrv="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
+          [[ -n "$msrv" ]] || { echo "::error::Cargo.toml states no rust-version"; exit 1; }
+          rustup toolchain install "$msrv" --profile minimal
+          cargo "+$msrv" check --workspace --all-targets --all-features --locked
+
+  docs:
+    name: documentation as on docs.rs
+    # docs.rs builds on Linux, without a C toolchain for Windows.
+    runs-on: ubuntu-latest
+    env:
+      DOCS_RS: "1"
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - run: rustup toolchain install
+      - run: rustup target add x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo doc -p dokan-sys -p dokan --all-features --locked --no-deps --target x86_64-pc-windows-msvc
+
+  package:
+    name: packages and dependencies
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo package -p dokan-sys -p dokan --locked
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - run: cargo deny --locked check
