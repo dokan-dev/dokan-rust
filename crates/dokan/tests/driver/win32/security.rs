@@ -1,20 +1,23 @@
 //! Tokens, and the owners of files and descriptors.
 
 use std::{
-    io,
+    ffi::c_void,
+    io, mem,
     os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle},
     ptr,
 };
 
+use dokan::SecurityDescriptorRef;
 use widestring::U16CStr;
 use windows_sys::Win32::{
-    Foundation::{ERROR_INSUFFICIENT_BUFFER, FALSE, LocalFree},
+    Foundation::{ERROR_INSUFFICIENT_BUFFER, FALSE, INVALID_HANDLE_VALUE, LocalFree},
     Security::{
         Authorization::ConvertSidToStringSidW, EqualSid, GetFileSecurityW,
         GetSecurityDescriptorOwner, GetTokenInformation, InitializeSecurityDescriptor,
-        MakeSelfRelativeSD, OWNER_SECURITY_INFORMATION, SECURITY_DESCRIPTOR, SetFileSecurityW,
-        SetSecurityDescriptorOwner, TOKEN_QUERY, TOKEN_USER, TokenUser,
+        MakeSelfRelativeSD, OWNER_SECURITY_INFORMATION, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR,
+        SetFileSecurityW, SetSecurityDescriptorOwner, TOKEN_QUERY, TOKEN_USER, TokenUser,
     },
+    Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ},
     System::{
         SystemServices::SECURITY_DESCRIPTOR_REVISION,
         Threading::{GetCurrentProcess, OpenProcessToken},
@@ -112,13 +115,28 @@ pub(crate) fn owner_descriptor() -> AlignedBuffer {
 /// is a default.
 #[expect(unsafe_code, reason = "Windows reads the descriptor")]
 pub(crate) fn descriptor_owner(descriptor: &[u8]) -> (String, bool) {
+    // SAFETY: The tests pass only descriptors that Windows made or checked.
+    unsafe { raw_descriptor_owner(descriptor.as_ptr().cast()) }
+}
+
+/// Return the owner of the descriptor of a request.
+#[expect(unsafe_code, reason = "Windows reads the descriptor")]
+pub(crate) fn security_descriptor_owner(descriptor: SecurityDescriptorRef<'_>) -> String {
+    // SAFETY: The I/O manager made or checked the descriptor.
+    unsafe { raw_descriptor_owner(descriptor.as_ptr()) }.0
+}
+
+/// # Safety
+///
+/// The pointer names a valid security descriptor.
+#[expect(unsafe_code, reason = "Windows reads the descriptor")]
+unsafe fn raw_descriptor_owner(descriptor: *const c_void) -> (String, bool) {
     let (mut sid, mut is_default) = (ptr::null_mut(), FALSE);
     let mut text = ptr::null_mut();
-    // SAFETY: The tests pass only descriptors that Windows made or checked.
-    // The SID is inside the descriptor.
+    // SAFETY: The caller passes a valid descriptor. The SID is inside it.
     unsafe {
         check(GetSecurityDescriptorOwner(
-            descriptor.as_ptr().cast_mut().cast(),
+            descriptor.cast_mut(),
             &raw mut sid,
             &raw mut is_default,
         ))
@@ -128,6 +146,34 @@ pub(crate) fn descriptor_owner(descriptor: &[u8]) -> (String, bool) {
         assert!(LocalFree(text.cast()).is_null());
         (owner, is_default != FALSE)
     }
+}
+
+/// Create a file with a security descriptor.
+#[expect(unsafe_code, reason = "std cannot set the descriptor of a new file")]
+pub(crate) fn create_with_descriptor(path: &str, descriptor: &AlignedBuffer) -> io::Result<()> {
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: len_u32(mem::size_of::<SECURITY_ATTRIBUTES>()),
+        lpSecurityDescriptor: descriptor.as_ptr::<c_void>().cast_mut(),
+        bInheritHandle: FALSE,
+    };
+    // SAFETY: The path is terminated, and Windows only reads the descriptor.
+    let handle = unsafe {
+        CreateFileW(
+            wide(path).as_ptr(),
+            FILE_GENERIC_READ,
+            0,
+            &raw const attributes,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: The handle is new, and nothing else owns it.
+    drop(unsafe { OwnedHandle::from_raw_handle(handle) });
+    Ok(())
 }
 
 /// Copy the owner of a file to `buffer`, and return the length that it needs.

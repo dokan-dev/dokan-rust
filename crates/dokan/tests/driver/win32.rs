@@ -33,7 +33,10 @@ use windows_sys::{
 };
 
 pub(crate) use changes::DirectoryChanges;
-pub(crate) use security::{User, descriptor_owner, file_owner, owner_descriptor, set_file_owner};
+pub(crate) use security::{
+    User, create_with_descriptor, descriptor_owner, file_owner, owner_descriptor,
+    security_descriptor_owner, set_file_owner,
+};
 
 /// Turn the `BOOL` result of a Windows function into a `Result`.
 fn check(result: BOOL) -> io::Result<()> {

@@ -67,9 +67,9 @@ pub(crate) fn test_flags() -> MountFlags {
 ///
 /// Dokany calls `mounted` before that. For some milliseconds after a quick
 /// unmount and mount, an open fails with `ERROR_INVALID_PARAMETER`.
-fn wait_until_ready() {
+pub(crate) fn wait_until_ready(root: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while let Err(error) = fs::metadata(MOUNT_POINT) {
+    while let Err(error) = fs::metadata(root) {
         assert!(Instant::now() < deadline, "the drive is not ready: {error}");
         thread::sleep(Duration::from_millis(10));
     }
@@ -97,7 +97,7 @@ pub(crate) fn with_test_drive(scope: impl FnOnce(&TestDriveContext)) {
         .unwrap();
     let context = TestDriveContext { signals, volume };
     assert_eq!(context.signal(), HandlerSignal::Mounted);
-    wait_until_ready();
+    wait_until_ready(MOUNT_POINT);
 
     scope(&context);
 

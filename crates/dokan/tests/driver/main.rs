@@ -7,6 +7,7 @@ mod files;
 mod handler;
 mod harness;
 mod metadata;
+mod minimal;
 mod notifications;
 mod security;
 mod volume;
