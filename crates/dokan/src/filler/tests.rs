@@ -12,6 +12,7 @@ use super::{
 use crate::{FileAttributes, FileTimes};
 
 static CALLBACK_COUNT: AtomicUsize = AtomicUsize::new(0);
+static STREAM_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 #[expect(unsafe_code, reason = "the type of the callback is unsafe")]
 unsafe extern "system" fn full_directory_callback(
@@ -22,24 +23,14 @@ unsafe extern "system" fn full_directory_callback(
     1
 }
 
+/// Accept one stream. In contrast to a directory, zero means that the buffer is
+/// full.
 #[expect(unsafe_code, reason = "the type of the callback is unsafe")]
-unsafe extern "system" fn accepting_stream_callback(
-    data: *mut WIN32_FIND_STREAM_DATA,
+unsafe extern "system" fn one_stream_callback(
+    _data: *mut WIN32_FIND_STREAM_DATA,
     _context: PVOID,
 ) -> BOOL {
-    let expected = [
-        u16::from(b':'),
-        u16::from(b':'),
-        u16::from(b'$'),
-        u16::from(b'D'),
-        u16::from(b'A'),
-        u16::from(b'T'),
-        u16::from(b'A'),
-        0,
-    ];
-    // SAFETY: The filler passes a valid entry.
-    let data = unsafe { &*data };
-    i32::from(data.cStreamName.starts_with(&expected))
+    BOOL::from(STREAM_COUNT.fetch_add(1, Ordering::Relaxed) == 0)
 }
 
 fn find_data(name: &str) -> FindData<'_> {
@@ -77,26 +68,19 @@ fn find_data_rejects_invalid_names() {
 }
 
 #[test]
-fn stream_data_checks_its_independent_name_limit() {
+fn stream_data_checks_its_own_limits() {
     let largest = "s".repeat(MAX_STREAM_NAME - 1);
     let too_large = "s".repeat(MAX_STREAM_NAME);
-
-    assert!(
-        FindStreamData {
-            size: i64::MAX as u64,
-            name: largest.as_str().into(),
-        }
-        .to_raw_struct()
-        .is_ok()
-    );
-    assert!(matches!(
-        FindStreamData {
-            size: 0,
-            name: too_large.as_str().into(),
-        }
-        .to_raw_struct(),
-        Err(FillDataError::NameTooLong)
-    ));
+    let max_size = i64::MAX.unsigned_abs();
+    for (size, name, expected) in [
+        (max_size, &largest, Ok(())),
+        (0, &too_large, Err(FillDataError::NameTooLong)),
+        (max_size + 1, &largest, Err(FillDataError::SizeTooLarge)),
+    ] {
+        let name = name.as_str().into();
+        let raw = FindStreamData { size, name }.to_raw_struct();
+        assert_eq!(raw.map(drop), expected);
+    }
 }
 
 #[expect(unsafe_code, reason = "the test makes a filler")]
@@ -117,9 +101,9 @@ fn directory_filler_stops_after_the_native_buffer_is_full() {
 
 #[expect(unsafe_code, reason = "the test makes a filler")]
 #[test]
-fn stream_filler_encodes_and_submits_a_borrowed_name() {
+fn stream_filler_stops_after_the_native_buffer_is_full() {
     // SAFETY: The test functions do not use the argument.
-    let mut filler = unsafe { StreamFiller::new(Some(accepting_stream_callback), ptr::null_mut()) }
+    let mut filler = unsafe { StreamFiller::new(Some(one_stream_callback), ptr::null_mut()) }
         .expect("callback is present");
     let data = FindStreamData {
         size: 42,
@@ -128,16 +112,7 @@ fn stream_filler_encodes_and_submits_a_borrowed_name() {
 
     assert_eq!(filler.push(&data), Ok(()));
     assert!(!filler.is_full());
-}
-
-#[test]
-fn a_stream_size_must_fit() {
-    let stream = FindStreamData {
-        size: 1 << 63,
-        name: "::$DATA".into(),
-    };
-    assert!(matches!(
-        stream.to_raw_struct(),
-        Err(FillDataError::SizeTooLarge)
-    ));
+    assert_eq!(filler.fill([data, data]), Ok(()));
+    assert!(filler.is_full());
+    assert_eq!(STREAM_COUNT.load(Ordering::Relaxed), 2);
 }

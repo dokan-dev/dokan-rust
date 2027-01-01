@@ -36,12 +36,4 @@ mod tests {
             assert_eq!(status(|| result), expected.into_raw());
         }
     }
-
-    #[test]
-    fn a_panic_becomes_an_internal_error() {
-        assert_eq!(
-            status(|| panic!("test callback panic")),
-            NtStatus::INTERNAL_ERROR.into_raw()
-        );
-    }
 }

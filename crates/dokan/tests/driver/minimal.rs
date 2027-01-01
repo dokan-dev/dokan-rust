@@ -15,7 +15,7 @@ use dokan::{
 use windows_sys::Win32::Storage::FileSystem::CREATE_NEW;
 
 use crate::{
-    harness::{has_driver, lock_drives, test_flags, wait_until_ready},
+    harness::{mount, test_flags, wait_until_ready},
     win32,
 };
 
@@ -114,16 +114,11 @@ impl FileSystemHandler for Minimal {
 }
 
 fn with_minimal_drive(scope: impl FnOnce(&Mutex<Seen>)) {
-    if !has_driver() {
-        return;
-    }
-    let _guard = lock_drives();
     let seen = Arc::new(Mutex::new(Seen::default()));
-    let _volume = MountOptions::new()
-        .flags(test_flags())
-        .unc_name(UNC_NAME)
-        .mount(Minimal(Arc::clone(&seen)), ROOT)
-        .unwrap();
+    let options = MountOptions::new().flags(test_flags()).unc_name(UNC_NAME);
+    let Some((_guard, _volume)) = mount(options, Minimal(Arc::clone(&seen)), ROOT) else {
+        return;
+    };
     wait_until_ready(ROOT);
     scope(&seen);
 }

@@ -85,6 +85,21 @@ impl TestHandler {
     pub(crate) fn new(tx: SyncSender<HandlerSignal>) -> Self {
         Self { tx }
     }
+
+    /// Report a call for the file `expected`, and refuse each other file.
+    fn report(
+        &self,
+        file: &OpenFile<'_, Option<TestContext>>,
+        expected: &str,
+        signal: HandlerSignal,
+    ) -> OperationResult<()> {
+        check_process(file)?;
+        if file.path().to_string_lossy() != expected {
+            return Err(NtStatus::ACCESS_DENIED);
+        }
+        self.tx.send(signal).unwrap();
+        Ok(())
+    }
 }
 
 fn test_times() -> FileTimes {
@@ -92,6 +107,16 @@ fn test_times() -> FileTimes {
         creation: UNIX_EPOCH,
         last_access: UNIX_EPOCH + Duration::from_secs(1),
         last_write: UNIX_EPOCH + Duration::from_secs(2),
+    }
+}
+
+/// The entry that each test directory holds.
+fn test_entry(name: &str) -> FindData<'_> {
+    FindData {
+        attributes: FileAttributes::empty(),
+        times: test_times(),
+        size: (1 << 32) + 2,
+        name: name.into(),
     }
 }
 
@@ -129,7 +154,6 @@ impl FileSystemHandler for TestHandler {
             | "\\test_set_allocation_size"
             | "\\test_lock_unlock_file"
             | "\\test_get_file_security"
-            | "\\test_get_file_security_overflow"
             | "\\test_set_file_security"
             | "\\test_find_streams" => Ok(CreatedFile::existing(None, EntryKind::File)),
             "\\"
@@ -216,17 +240,10 @@ impl FileSystemHandler for TestHandler {
         offset: u64,
         buffer: &mut ReadBuffer<'_>,
     ) -> OperationResult<()> {
-        check_process(file)?;
-        let path = file.path().to_string_lossy();
-        if path == "\\test_file_io" {
-            self.tx
-                .send(HandlerSignal::ReadFile(offset, buffer.capacity()))
-                .unwrap();
-            assert_eq!(buffer.append(b"test data"), 9);
-            Ok(())
-        } else {
-            Err(NtStatus::ACCESS_DENIED)
-        }
+        let signal = HandlerSignal::ReadFile(offset, buffer.capacity());
+        self.report(file, "\\test_file_io", signal)?;
+        assert_eq!(buffer.append(b"test data"), 9);
+        Ok(())
     }
 
     fn write_file(
@@ -235,27 +252,13 @@ impl FileSystemHandler for TestHandler {
         position: WritePosition,
         data: &[u8],
     ) -> OperationResult<usize> {
-        check_process(file)?;
-        let path = file.path().to_string_lossy();
-        if path == "\\test_file_io" {
-            self.tx
-                .send(HandlerSignal::WriteFile(position, data.to_vec()))
-                .unwrap();
-            Ok(data.len())
-        } else {
-            Err(NtStatus::ACCESS_DENIED)
-        }
+        let signal = HandlerSignal::WriteFile(position, data.to_vec());
+        self.report(file, "\\test_file_io", signal)?;
+        Ok(data.len())
     }
 
     fn flush_file_buffers(&self, file: &OpenFile<'_, Self::Context>) -> OperationResult<()> {
-        check_process(file)?;
-        let path = file.path().to_string_lossy();
-        if path == "\\test_file_io" {
-            self.tx.send(HandlerSignal::FlushFileBuffers).unwrap();
-            Ok(())
-        } else {
-            Err(NtStatus::ACCESS_DENIED)
-        }
+        self.report(file, "\\test_file_io", HandlerSignal::FlushFileBuffers)
     }
 
     fn file_information(&self, file: &OpenFile<'_, Self::Context>) -> OperationResult<FileInfo> {
@@ -276,18 +279,11 @@ impl FileSystemHandler for TestHandler {
         filler: &mut DirectoryFiller<'_>,
     ) -> OperationResult<()> {
         check_process(file)?;
-        let path = file.path().to_string_lossy();
-        match path.as_str() {
-            "\\test_find_files" => filler
-                .push(&FindData {
-                    attributes: FileAttributes::empty(),
-                    times: test_times(),
-                    size: (1 << 32) + 2,
-                    name: "test_inner_file".into(),
-                })
-                .map_err(Into::into),
-            _ => Err(NtStatus::ACCESS_DENIED),
+        if file.path().to_string_lossy() != "\\test_find_files" {
+            return Err(NtStatus::ACCESS_DENIED);
         }
+        filler.push(&test_entry("test_inner_file"))?;
+        Ok(())
     }
 
     fn find_files_with_pattern(
@@ -296,25 +292,13 @@ impl FileSystemHandler for TestHandler {
         pattern: &U16CStr,
         filler: &mut DirectoryFiller<'_>,
     ) -> OperationResult<()> {
-        check_process(file)?;
-        let path = file.path().to_string_lossy();
-        match path.as_str() {
-            "\\test_find_files" => Err(NtStatus::NOT_IMPLEMENTED),
-            "\\test_find_files_with_pattern" => filler
-                .push(&FindData {
-                    attributes: FileAttributes::empty(),
-                    times: test_times(),
-                    size: (1 << 32) + 2,
-                    name: "test_inner_file_with_pattern".into(),
-                })
-                .map(|()| {
-                    self.tx
-                        .send(HandlerSignal::FindFilesWithPattern(pattern.to_owned()))
-                        .unwrap();
-                })
-                .map_err(Into::into),
-            _ => Err(NtStatus::ACCESS_DENIED),
+        if file.path().to_string_lossy() == "\\test_find_files" {
+            return Err(NtStatus::NOT_IMPLEMENTED);
         }
+        let signal = HandlerSignal::FindFilesWithPattern(pattern.to_owned());
+        self.report(file, "\\test_find_files_with_pattern", signal)?;
+        filler.push(&test_entry("test_inner_file_with_pattern"))?;
+        Ok(())
     }
 
     fn set_file_attributes(
@@ -322,18 +306,12 @@ impl FileSystemHandler for TestHandler {
         file: &OpenFile<'_, Self::Context>,
         attributes: FileAttributes,
     ) -> OperationResult<()> {
-        check_process(file)?;
-        let path = file.path().to_string_lossy();
-        match path.as_str() {
-            "\\test_set_file_attributes" => {
-                self.tx
-                    .send(HandlerSignal::SetFileAttributes(attributes.bits()))
-                    .unwrap();
-                Ok(())
-            }
-            "\\test_set_file_time" => Ok(()),
-            _ => Err(NtStatus::ACCESS_DENIED),
+        // Dokany calls this function also before `set_file_time`.
+        if file.path().to_string_lossy() == "\\test_set_file_time" {
+            return Ok(());
         }
+        let signal = HandlerSignal::SetFileAttributes(attributes.bits());
+        self.report(file, "\\test_set_file_attributes", signal)
     }
 
     fn set_file_time(
@@ -341,29 +319,21 @@ impl FileSystemHandler for TestHandler {
         file: &OpenFile<'_, Self::Context>,
         times: &FileTimes<FileTimeOperation>,
     ) -> OperationResult<()> {
-        check_process(file)?;
-        let path = file.path().to_string_lossy();
-        match path.as_str() {
-            "\\test_set_file_time" => {
-                self.tx.send(HandlerSignal::SetFileTime(*times)).unwrap();
-                Ok(())
-            }
-            "\\test_set_file_attributes" => Ok(()),
-            _ => Err(NtStatus::ACCESS_DENIED),
+        // Dokany calls this function also after `set_file_attributes`.
+        if file.path().to_string_lossy() == "\\test_set_file_attributes" {
+            return Ok(());
         }
+        let signal = HandlerSignal::SetFileTime(*times);
+        self.report(file, "\\test_set_file_time", signal)
     }
 
     fn check_delete(&self, file: &OpenFile<'_, Self::Context>) -> OperationResult<()> {
-        check_process(file)?;
-        match file.path().to_string_lossy().as_str() {
-            "\\test_delete_file" | "\\test_delete_directory" => {
-                self.tx
-                    .send(HandlerSignal::CheckDelete(file.is_dir()))
-                    .unwrap();
-                Ok(())
-            }
-            _ => Err(NtStatus::ACCESS_DENIED),
-        }
+        let expected = if file.is_dir() {
+            "\\test_delete_directory"
+        } else {
+            "\\test_delete_file"
+        };
+        self.report(file, expected, HandlerSignal::CheckDelete(file.is_dir()))
     }
 
     fn move_file(
@@ -372,19 +342,8 @@ impl FileSystemHandler for TestHandler {
         new_path: &U16CStr,
         replace_if_existing: bool,
     ) -> OperationResult<()> {
-        check_process(file)?;
-        let path = file.path().to_string_lossy();
-        if path == "\\test_move_file" {
-            self.tx
-                .send(HandlerSignal::MoveFile(
-                    new_path.to_owned(),
-                    replace_if_existing,
-                ))
-                .unwrap();
-            Ok(())
-        } else {
-            Err(NtStatus::ACCESS_DENIED)
-        }
+        let signal = HandlerSignal::MoveFile(new_path.to_owned(), replace_if_existing);
+        self.report(file, "\\test_move_file", signal)
     }
 
     fn set_end_of_file(
@@ -392,16 +351,15 @@ impl FileSystemHandler for TestHandler {
         file: &OpenFile<'_, Self::Context>,
         size: u64,
     ) -> OperationResult<()> {
-        check_process(file)?;
-        let path = file.path().to_string_lossy();
-        match path.as_str() {
-            "\\test_set_end_of_file" => {
-                self.tx.send(HandlerSignal::SetEndOfFile(size)).unwrap();
-                Ok(())
-            }
-            "\\test_set_allocation_size" => Ok(()),
-            _ => Err(NtStatus::ACCESS_DENIED),
+        // `SetEndOfFile` of Windows changes both sizes.
+        if file.path().to_string_lossy() == "\\test_set_allocation_size" {
+            return Ok(());
         }
+        self.report(
+            file,
+            "\\test_set_end_of_file",
+            HandlerSignal::SetEndOfFile(size),
+        )
     }
 
     fn set_allocation_size(
@@ -409,16 +367,8 @@ impl FileSystemHandler for TestHandler {
         file: &OpenFile<'_, Self::Context>,
         size: u64,
     ) -> OperationResult<()> {
-        check_process(file)?;
-        let path = file.path().to_string_lossy();
-        if path == "\\test_set_allocation_size" {
-            self.tx
-                .send(HandlerSignal::SetAllocationSize(size))
-                .unwrap();
-            Ok(())
-        } else {
-            Err(NtStatus::ACCESS_DENIED)
-        }
+        let signal = HandlerSignal::SetAllocationSize(size);
+        self.report(file, "\\test_set_allocation_size", signal)
     }
 
     fn lock_file(
@@ -427,16 +377,8 @@ impl FileSystemHandler for TestHandler {
         offset: u64,
         length: u64,
     ) -> OperationResult<()> {
-        check_process(file)?;
-        let path = file.path().to_string_lossy();
-        if path == "\\test_lock_unlock_file" {
-            self.tx
-                .send(HandlerSignal::LockFile(offset, length))
-                .unwrap();
-            Ok(())
-        } else {
-            Err(NtStatus::ACCESS_DENIED)
-        }
+        let signal = HandlerSignal::LockFile(offset, length);
+        self.report(file, "\\test_lock_unlock_file", signal)
     }
 
     fn unlock_file(
@@ -445,16 +387,8 @@ impl FileSystemHandler for TestHandler {
         offset: u64,
         length: u64,
     ) -> OperationResult<()> {
-        check_process(file)?;
-        let path = file.path().to_string_lossy();
-        if path == "\\test_lock_unlock_file" {
-            self.tx
-                .send(HandlerSignal::UnlockFile(offset, length))
-                .unwrap();
-            Ok(())
-        } else {
-            Err(NtStatus::ACCESS_DENIED)
-        }
+        let signal = HandlerSignal::UnlockFile(offset, length);
+        self.report(file, "\\test_lock_unlock_file", signal)
     }
 
     fn disk_space(&self, _info: &OperationInfo<'_>) -> OperationResult<DiskSpace> {
@@ -492,30 +426,17 @@ impl FileSystemHandler for TestHandler {
         parts: SecurityInformation,
         buffer: &mut [u8],
     ) -> OperationResult<usize> {
-        check_process(file)?;
-        let path = file.path().to_string_lossy();
-        match path.as_str() {
-            "\\test_get_file_security" => {
-                // Windows Server also asks for the resource attributes of a
-                // file that it opens. The test asks only for the owner.
-                if parts != SecurityInformation::ATTRIBUTE {
-                    self.tx
-                        .send(HandlerSignal::GetFileSecurity(
-                            parts.bits(),
-                            len_u32(buffer.len()),
-                        ))
-                        .unwrap();
-                }
-                let desc = owner_descriptor();
-                let result = Ok(desc.len());
-                if desc.len() <= buffer.len() {
-                    buffer[..desc.len()].copy_from_slice(desc.as_bytes());
-                }
-                result
-            }
-            "\\test_get_file_security_overflow" => Ok(buffer.len() + 1),
-            _ => Err(NtStatus::ACCESS_DENIED),
+        let descriptor = owner_descriptor();
+        // Windows Server also asks for the resource attributes of a file that
+        // it opens. The test asks only for the owner.
+        if parts != SecurityInformation::ATTRIBUTE {
+            let signal = HandlerSignal::GetFileSecurity(parts.bits(), len_u32(buffer.len()));
+            self.report(file, "\\test_get_file_security", signal)?;
         }
+        if let Some(target) = buffer.get_mut(..descriptor.len()) {
+            target.copy_from_slice(descriptor.as_bytes());
+        }
+        Ok(descriptor.len())
     }
 
     fn set_file_security(
@@ -524,22 +445,10 @@ impl FileSystemHandler for TestHandler {
         parts: SecurityInformation,
         descriptor: &[u8],
     ) -> OperationResult<()> {
-        check_process(file)?;
-        let path = file.path().to_string_lossy();
-        if path == "\\test_set_file_security" {
-            let (sid, owner_defaulted) = descriptor_owner(descriptor);
-            self.tx
-                .send(HandlerSignal::SetFileSecurity(
-                    len_u32(descriptor.len()),
-                    parts.bits(),
-                    sid,
-                    owner_defaulted,
-                ))
-                .unwrap();
-            Ok(())
-        } else {
-            Err(NtStatus::ACCESS_DENIED)
-        }
+        let (sid, owner_defaulted) = descriptor_owner(descriptor);
+        let len = len_u32(descriptor.len());
+        let signal = HandlerSignal::SetFileSecurity(len, parts.bits(), sid, owner_defaulted);
+        self.report(file, "\\test_set_file_security", signal)
     }
 
     fn find_streams(
@@ -548,16 +457,13 @@ impl FileSystemHandler for TestHandler {
         filler: &mut StreamFiller<'_>,
     ) -> OperationResult<()> {
         check_process(file)?;
-        let path = file.path().to_string_lossy();
-        if path == "\\test_find_streams" {
-            filler
-                .push(&FindStreamData {
-                    size: 42,
-                    name: "::$DATA".into(),
-                })
-                .map_err(Into::into)
-        } else {
-            Err(NtStatus::ACCESS_DENIED)
+        if file.path().to_string_lossy() != "\\test_find_streams" {
+            return Err(NtStatus::ACCESS_DENIED);
         }
+        filler.push(&FindStreamData {
+            size: 42,
+            name: "::$DATA".into(),
+        })?;
+        Ok(())
     }
 }

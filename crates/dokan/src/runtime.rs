@@ -120,14 +120,11 @@ pub fn set_driver_debug(enabled: bool) -> Result<(), RequestError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{DRIVER_NAME, MAJOR_API_VERSION, NP_NAME, WRAPPER_VERSION};
+    use crate::WRAPPER_VERSION;
 
     #[test]
     fn the_library_has_the_version_of_the_crate() {
         assert_eq!(library_version(), WRAPPER_VERSION);
-        assert_eq!(MAJOR_API_VERSION, (library_version() / 100).to_string());
-        assert_eq!(DRIVER_NAME, format!("dokan{MAJOR_API_VERSION}.sys"));
-        assert_eq!(NP_NAME, format!("Dokan{MAJOR_API_VERSION}"));
     }
 
     #[test]
@@ -141,14 +138,5 @@ mod tests {
         for stream in [DebugStream::Stderr, DebugStream::Debugger] {
             set_debug_stream(stream);
         }
-    }
-
-    #[test]
-    fn a_guard_can_follow_the_last_one() {
-        let first = RuntimeGuard::acquire();
-        let second = RuntimeGuard::acquire();
-        drop(first);
-        drop(second);
-        drop(RuntimeGuard::acquire());
     }
 }

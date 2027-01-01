@@ -132,31 +132,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn utf8_is_encoded_directly_into_a_terminated_buffer() {
-        let mut output = [u16::MAX; 8];
-        WideStringRef::from("café")
-            .copy_exact(&mut output)
-            .expect("name fits");
-        assert_eq!(
-            &output[..5],
-            &[b'c'.into(), b'a'.into(), b'f'.into(), 0xE9, 0]
-        );
-    }
-
-    #[test]
-    fn exact_copy_rejects_overflow_and_embedded_nulls() {
-        let mut output = [0; 4];
-        assert_eq!(
-            WideStringRef::from("four").copy_exact(&mut output),
-            Err(WideStringCopyError::TooLong)
-        );
-        assert_eq!(
-            WideStringRef::from("a\0b").copy_exact(&mut output),
-            Err(WideStringCopyError::EmbeddedNul)
-        );
-    }
-
-    #[test]
     fn truncated_copy_preserves_character_boundaries_and_termination() {
         let mut output = [u16::MAX; 3];
         WideStringRef::from("😀x")
@@ -166,21 +141,34 @@ mod tests {
     }
 
     #[test]
+    fn a_nul_inside_the_text_is_an_error() {
+        for text in [
+            WideStringRef::from("a\0b"),
+            WideStringRef::from(U16Str::from_slice(&[1, 0, 1])),
+        ] {
+            assert_eq!(
+                text.copy_exact(&mut [0; 8]),
+                Err(WideStringCopyError::EmbeddedNul)
+            );
+        }
+    }
+
+    #[test]
     fn utf16_fits_or_is_cut_like_utf8() {
         for text in [
-            WideStringRef::from("abc"),
-            WideStringRef::from(widestring::u16str!("abc")),
+            WideStringRef::from("aéc"),
+            WideStringRef::from(widestring::u16str!("aéc")),
         ] {
             let mut output = [u16::MAX; 4];
             assert_eq!(text.copy_exact(&mut output), Ok(()));
-            assert_eq!(output, [b'a'.into(), b'b'.into(), b'c'.into(), 0]);
+            assert_eq!(output, [b'a'.into(), 0xE9, b'c'.into(), 0]);
             assert_eq!(
                 text.copy_exact(&mut output[..3]),
                 Err(WideStringCopyError::TooLong)
             );
             let mut output = [u16::MAX; 3];
             assert_eq!(text.copy_truncated(&mut output), Ok(false));
-            assert_eq!(output, [b'a'.into(), b'b'.into(), 0]);
+            assert_eq!(output, [b'a'.into(), 0xE9, 0]);
             assert_eq!(text.copy_truncated(&mut []), Ok(false));
         }
     }

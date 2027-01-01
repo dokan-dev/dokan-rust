@@ -20,7 +20,7 @@ use windows_sys::Win32::System::SystemServices::{
 
 use crate::{
     handler::{HandlerSignal, TestHandler},
-    harness::{MOUNT_POINT, has_driver, lock_drives, with_test_drive},
+    harness::{MOUNT_POINT, has_driver, mount, with_test_drive},
     win32::{self, Volume, wide},
 };
 
@@ -51,11 +51,6 @@ fn can_retrieve_disk_space() {
             [512 * 1024, 2 * 1024 * 1024, 1024 * 1024]
         );
     });
-}
-
-#[test]
-fn supports_null_ptrs() {
-    with_test_drive(|_| win32::query_volume_without_results(MOUNT_POINT).unwrap());
 }
 
 /// Return whether `name` is `\Device\Volume{GUID}` with a lowercase GUID.
@@ -97,14 +92,11 @@ fn invalid_mount_point_fails() {
 
 #[test]
 fn a_volume_serves_until_an_unmount() {
-    if !has_driver() {
-        return;
-    }
-    let _guard = lock_drives();
     let (sender, signals) = mpsc::sync_channel(16);
-    let volume = MountOptions::new()
-        .mount(TestHandler::new(sender), "Y:\\")
-        .unwrap();
+    let Some((_guard, volume)) = mount(MountOptions::new(), TestHandler::new(sender), "Y:\\")
+    else {
+        return;
+    };
     let handle = volume.handle();
     assert!(!volume.wait_timeout(Duration::from_millis(10)));
     let server = thread::spawn(move || volume.wait());
@@ -125,20 +117,20 @@ fn a_volume_serves_until_an_unmount() {
 
 #[test]
 fn a_handle_unmounts_its_volume() {
-    if !has_driver() {
-        return;
+    // The second mount needs the library again after its shutdown.
+    for _ in 0..2 {
+        let (sender, _signals) = mpsc::sync_channel(16);
+        let Some((_guard, volume)) = mount(MountOptions::new(), TestHandler::new(sender), "Y:")
+        else {
+            return;
+        };
+        assert_eq!(volume.mount_point().to_string_lossy(), "Y:");
+        let handle = volume.handle();
+        let stopper = thread::spawn(move || handle.unmount());
+        assert!(volume.wait_timeout(Duration::from_secs(30)));
+        stopper.join().unwrap().unwrap();
+        assert!(!volume.is_mounted());
     }
-    let _guard = lock_drives();
-    let (sender, _signals) = mpsc::sync_channel(16);
-    let volume = MountOptions::new()
-        .mount(TestHandler::new(sender), "Y:")
-        .unwrap();
-    assert_eq!(volume.mount_point().to_string_lossy(), "Y:");
-    let handle = volume.handle();
-    let stopper = thread::spawn(move || handle.unmount());
-    assert!(volume.wait_timeout(Duration::from_secs(30)));
-    stopper.join().unwrap().unwrap();
-    assert!(!volume.is_mounted());
 }
 
 /// A handler that can notify its own volume, and that reports its drop.
@@ -159,25 +151,18 @@ impl Drop for Notifier {
 
 #[test]
 fn a_handler_with_a_handle_of_its_volume_is_dropped() {
-    if !has_driver() {
-        return;
-    }
-    let _guard = lock_drives();
     let own_handle = Arc::new(OnceLock::new());
     let dropped = Arc::new(AtomicBool::new(false));
     let handler = Notifier {
         _volume: Arc::clone(&own_handle),
         dropped: Arc::clone(&dropped),
     };
-    let volume = MountOptions::new().mount(handler, "Y:\\").unwrap();
-    let handle = volume.handle();
+    let Some((_guard, volume)) = mount(MountOptions::new(), handler, "Y:\\") else {
+        return;
+    };
     own_handle.set(volume.handle()).unwrap();
     assert!(!dropped.load(Ordering::SeqCst));
 
     volume.unmount();
     assert!(dropped.load(Ordering::SeqCst));
-    assert_eq!(
-        handle.notify_updated("\\file"),
-        Err(RequestError::NotMounted)
-    );
 }

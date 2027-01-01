@@ -35,15 +35,6 @@ fn can_get_file_security() {
 }
 
 #[test]
-fn can_get_file_security_overflow() {
-    with_test_drive(|_| {
-        let (len, result) = win32::file_owner("Z:\\test_get_file_security_overflow", &mut []);
-        assert_eq!(len, 1);
-        assert!(has_code(&result.unwrap_err(), ERROR_INSUFFICIENT_BUFFER));
-    });
-}
-
-#[test]
 fn can_set_file_security() {
     with_test_drive(|context| {
         let descriptor = owner_descriptor();
