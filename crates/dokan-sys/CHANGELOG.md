@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.5.0] - unreleased
+## [0.5.0] - 2026-12-31
 
 This is a breaking release, and the first one after 0.3.1. The changes of
 [0.4.0](#040---not-published) are also part of it. The

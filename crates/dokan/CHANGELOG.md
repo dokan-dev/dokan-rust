@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.5.0] - unreleased
+## [0.5.0] - 2026-12-31
 
 This is a breaking release, and the first one after 0.3.1. The API changes in many places. The
 [migration guide](https://github.com/dokan-dev/dokan-rust/blob/master/MIGRATION.md) maps the items of 0.3.1,
