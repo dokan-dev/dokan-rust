@@ -24,7 +24,7 @@ Use Windows with the Dokany driver of the new version.
    `[workspace.dependencies]`.
 2. Replace "unreleased" in both changelogs with the date, and update the links at the end. If the
    API breaks, update `MIGRATION.md`.
-3. Run `mise run ci`, `mise run msrv` and `mise run package`.
+3. Run `mise run ci`, `mise run msrv`, `mise run memfs` and `mise run package`.
 4. Run the test of the timeout, which is slow: `cargo test -p dokan --test driver -- --ignored`.
 5. Run the fuzz test for ten minutes: `mise run fuzz -- --seconds 600`.
 6. Wait for GitHub Actions and AppVeyor.

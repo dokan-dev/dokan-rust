@@ -10,14 +10,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use dokan::{MountFlags, MountOptions, MountedVolume, VolumeHandle, driver_version, unmount};
+use dokan::{
+    FileSystemHandler, MountFlags, MountOptions, MountedVolume, VolumeHandle, driver_version,
+    unmount,
+};
 
 use crate::handler::{HandlerSignal, TestHandler};
 
 pub(crate) const MOUNT_POINT: &str = "Z:\\";
 
 /// Wait until no other test of this process has a volume.
-pub(crate) fn lock_drives() -> MutexGuard<'static, ()> {
+fn lock_drives() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -67,37 +70,49 @@ pub(crate) fn test_flags() -> MountFlags {
 ///
 /// Dokany calls `mounted` before that. For some milliseconds after a quick
 /// unmount and mount, an open fails with `ERROR_INVALID_PARAMETER`.
-fn wait_until_ready() {
+pub(crate) fn wait_until_ready(root: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while let Err(error) = fs::metadata(MOUNT_POINT) {
+    while let Err(error) = fs::metadata(root) {
         assert!(Instant::now() < deadline, "the drive is not ready: {error}");
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Mount a volume, and keep the other tests of this process from the drives.
+///
+/// Without a driver, the function prints a message and returns `None`.
+pub(crate) fn mount(
+    options: MountOptions,
+    handler: impl FileSystemHandler,
+    mount_point: &str,
+) -> Option<(MutexGuard<'static, ()>, MountedVolume)> {
+    if !has_driver() {
+        return None;
+    }
+    let guard = lock_drives();
+    // A killed test can leave the drive mounted.
+    let _ = unmount(mount_point);
+    let volume = options.mount(handler, mount_point).unwrap();
+    Some((guard, volume))
 }
 
 /// Mount the test filesystem, run `scope`, and unmount it.
 ///
 /// Without a driver, the function prints a message and does not run `scope`.
 pub(crate) fn with_test_drive(scope: impl FnOnce(&TestDriveContext)) {
-    if !has_driver() {
-        return;
-    }
-    let _guard = lock_drives();
-    // A killed test can leave the drive mounted.
-    let _ = unmount(MOUNT_POINT);
-
     let (sender, signals) = mpsc::sync_channel(1024);
-    let volume = MountOptions::new()
+    let options = MountOptions::new()
         .single_thread(true)
         .flags(test_flags())
         .timeout(Duration::from_secs(15))
         .allocation_unit_size(1024)
-        .sector_size(1024)
-        .mount(TestHandler::new(sender), MOUNT_POINT)
-        .unwrap();
+        .sector_size(1024);
+    let Some((_guard, volume)) = mount(options, TestHandler::new(sender), MOUNT_POINT) else {
+        return;
+    };
     let context = TestDriveContext { signals, volume };
     assert_eq!(context.signal(), HandlerSignal::Mounted);
-    wait_until_ready();
+    wait_until_ready(MOUNT_POINT);
 
     scope(&context);
 

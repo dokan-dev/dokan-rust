@@ -33,6 +33,14 @@ run = [
     'cargo deny --locked check',
 ]
 
+[tasks.memfs]
+description = "Use the memfs example with Git (needs the Dokany driver)"
+shell = "sh -c"
+run = [
+  'cargo build -p dokan --example memfs --locked',
+  'python scripts/check_memfs.py target/debug/examples/memfs.exe',
+]
+
 [tasks.msrv]
 description = "Check with the oldest supported Rust"
 shell = "sh -c"

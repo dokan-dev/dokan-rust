@@ -9,7 +9,7 @@ use std::{
     fs::{File, OpenOptions},
     io, mem,
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
-    process, ptr, slice,
+    process, slice,
 };
 
 use widestring::{U16CStr, U16CString};
@@ -33,7 +33,10 @@ use windows_sys::{
 };
 
 pub(crate) use changes::DirectoryChanges;
-pub(crate) use security::{User, descriptor_owner, file_owner, owner_descriptor, set_file_owner};
+pub(crate) use security::{
+    User, create_with_descriptor, descriptor_owner, file_owner, owner_descriptor,
+    security_descriptor_owner, set_file_owner,
+};
 
 /// Turn the `BOOL` result of a Windows function into a `Result`.
 fn check(result: BOOL) -> io::Result<()> {
@@ -318,32 +321,6 @@ pub(crate) fn disk_space(path: &str) -> io::Result<[u64; 3]> {
         )
     })?;
     Ok([available, total, free])
-}
-
-/// Query the volume without a pointer for a result.
-#[expect(unsafe_code, reason = "std has no function for a volume")]
-pub(crate) fn query_volume_without_results(path: &str) -> io::Result<()> {
-    let path = wide(path);
-    // SAFETY: The path is terminated. Both functions accept null for each
-    // result.
-    unsafe {
-        check(GetDiskFreeSpaceExW(
-            path.as_ptr(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-        ))?;
-        check(GetVolumeInformationW(
-            path.as_ptr(),
-            ptr::null_mut(),
-            0,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            0,
-        ))
-    }
 }
 
 /// Return the session of this process.

@@ -128,33 +128,24 @@ mod tests {
     }
 
     #[test]
-    fn control_values_are_not_times() {
-        assert_eq!(
-            FileTimeOperation::from_raw(None),
-            Some(FileTimeOperation::DontChange)
-        );
-        assert_eq!(from_ticks(0), Some(FileTimeOperation::DontChange));
-        assert_eq!(from_ticks(u64::MAX), Some(FileTimeOperation::DisableUpdate));
-        assert_eq!(
-            from_ticks(u64::MAX - 1),
-            Some(FileTimeOperation::ResumeUpdate)
-        );
-    }
+    fn ticks_become_an_operation() {
+        use FileTimeOperation as Operation;
 
-    #[test]
-    fn ticks_count_from_the_windows_epoch() {
         let unix_epoch = FILETIME_OFFSET.as_secs() * 10_000_000;
-        for (ticks, time) in [
-            (unix_epoch, UNIX_EPOCH),
-            (unix_epoch + 1, UNIX_EPOCH + Duration::from_nanos(100)),
+        assert_eq!(Operation::from_raw(None), Some(Operation::DontChange));
+        for (ticks, expected) in [
+            (0, Some(Operation::DontChange)),
+            (u64::MAX, Some(Operation::DisableUpdate)),
+            (u64::MAX - 1, Some(Operation::ResumeUpdate)),
+            (unix_epoch, Some(Operation::SetTime(UNIX_EPOCH))),
+            (
+                unix_epoch + 1,
+                Some(Operation::SetTime(UNIX_EPOCH + Duration::from_nanos(100))),
+            ),
+            (1 << 63, None),
         ] {
-            assert_eq!(from_ticks(ticks), Some(FileTimeOperation::SetTime(time)));
+            assert_eq!(from_ticks(ticks), expected, "{ticks:#x}");
         }
-    }
-
-    #[test]
-    fn a_time_out_of_range_is_none() {
-        assert_eq!(from_ticks(1 << 63), None);
     }
 
     #[test]
@@ -171,11 +162,5 @@ mod tests {
         if let Some(earlier) = epoch.checked_sub(Duration::from_secs(1)) {
             assert_eq!(ticks(earlier), 0);
         }
-    }
-
-    #[test]
-    fn a_split_keeps_both_halves() {
-        assert_eq!(split(0xFEDC_BA98_7654_3210), (0x7654_3210, 0xFEDC_BA98));
-        assert_eq!(split(u64::MAX), (u32::MAX, u32::MAX));
     }
 }

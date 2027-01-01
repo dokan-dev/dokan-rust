@@ -114,6 +114,8 @@ jobs:
           tool: nextest
       - run: cargo nextest run --workspace --all-features --locked --no-fail-fast --run-ignored all
       - run: cargo test --workspace --all-features --locked --doc
+      - run: cargo build -p dokan --example memfs --locked
+      - run: python scripts/check_memfs.py target/${{ matrix.target }}/debug/examples/memfs.exe
 
   fuzz:
     name: fuzz test

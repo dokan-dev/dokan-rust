@@ -82,16 +82,10 @@ fn can_read_from_and_write_to_file() {
 }
 
 #[test]
-fn can_delete_file() {
+fn can_request_a_removal() {
     with_test_drive(|context| {
         win32::delete_file("Z:\\test_delete_file").unwrap();
         assert_eq!(context.signal(), HandlerSignal::CheckDelete(false));
-    });
-}
-
-#[test]
-fn can_delete_directory() {
-    with_test_drive(|context| {
         win32::remove_directory("Z:\\test_delete_directory").unwrap();
         assert_eq!(context.signal(), HandlerSignal::CheckDelete(true));
     });
@@ -99,27 +93,19 @@ fn can_delete_directory() {
 
 #[test]
 fn can_move_file() {
-    with_test_drive(|context| {
-        for replace in [true, false] {
-            win32::move_file("Z:\\test_move_file", "Z:\\test_move_file_new", replace).unwrap();
-            assert_eq!(
-                context.signal(),
-                HandlerSignal::MoveFile(wide("\\test_move_file_new"), replace)
-            );
-        }
-    });
-}
+    const PATH: &str = "Z:\\test_move_file";
+    const NEW_PATH: &str = "Z:\\test_move_file_new";
 
-/// std renames with `FILE_RENAME_POSIX_SEMANTICS`, for which the driver sends
-/// 3 and not 1.
-#[test]
-fn a_posix_rename_replaces() {
     with_test_drive(|context| {
-        fs::rename("Z:\\test_move_file", "Z:\\test_move_file_new").unwrap();
-        assert_eq!(
-            context.signal(),
-            HandlerSignal::MoveFile(wide("\\test_move_file_new"), true)
-        );
+        let moved = |replace| HandlerSignal::MoveFile(wide("\\test_move_file_new"), replace);
+        for replace in [true, false] {
+            win32::move_file(PATH, NEW_PATH, replace).unwrap();
+            assert_eq!(context.signal(), moved(replace));
+        }
+        // std renames with `FILE_RENAME_POSIX_SEMANTICS`, for which the driver
+        // sends 3 and not 1.
+        fs::rename(PATH, NEW_PATH).unwrap();
+        assert_eq!(context.signal(), moved(true));
     });
 }
 
