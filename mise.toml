@@ -12,6 +12,7 @@ shell = "sh -c"
 run = [
     'cargo fmt --all -- --check',
     'cargo clippy --workspace --all-targets -- -D warnings',
+    'python scripts/check_workspace_policy.py --self-test',
     'python scripts/check_workspace_policy.py',
 ]
 
@@ -20,10 +21,7 @@ description = "Every check"
 shell = "sh -c"
 env = { RUSTDOCFLAGS = "-D warnings" }
 run = [
-    'python scripts/check_workspace_policy.py --self-test',
-    'python scripts/check_workspace_policy.py',
-    'cargo fmt --all -- --check',
-    'cargo clippy --workspace --all-targets -- -D warnings',
+    { task = "lint" },
     'cargo nextest run --workspace --no-fail-fast',
     'cargo test --workspace --doc',
     'cargo doc --workspace --no-deps',
@@ -42,6 +40,7 @@ run = [
 description = "Check with the oldest supported Rust"
 shell = "sh -c"
 run = '''
+set -e
 msrv="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
 rustup toolchain install "$msrv" --profile minimal
 cargo "+$msrv" check --workspace --all-targets

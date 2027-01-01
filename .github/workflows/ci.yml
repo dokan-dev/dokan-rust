@@ -16,6 +16,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Each job installs only the tools that it needs.
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
   DOKANY_RELEASE: v2.3.1.1000
 
 jobs:
@@ -28,10 +30,10 @@ jobs:
           submodules: true
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - run: python scripts/check_workspace_policy.py --self-test
-      - run: python scripts/check_workspace_policy.py
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - uses: jdx/mise-action@v5
+        with:
+          install: false
+      - run: mise run lint
       - uses: taiki-e/install-action@v2
         with:
           tool: bindgen-cli@0.73
@@ -149,20 +151,15 @@ jobs:
   msrv:
     name: minimum Rust version
     runs-on: windows-latest
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: true
       - uses: Swatinem/rust-cache@v2
-      - name: Check with the rust-version of Cargo.toml
-        run: |
-          msrv="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
-          [[ -n "$msrv" ]] || { echo "::error::Cargo.toml states no rust-version"; exit 1; }
-          rustup toolchain install "$msrv" --profile minimal
-          cargo "+$msrv" check --workspace --all-targets
+      - uses: jdx/mise-action@v5
+        with:
+          install: false
+      - run: mise run msrv
 
   docs:
     name: documentation as on docs.rs
@@ -189,7 +186,10 @@ jobs:
           submodules: true
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - run: cargo package -p dokan-sys -p dokan
+      - uses: jdx/mise-action@v5
+        with:
+          install: false
+      - run: mise run package
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny
