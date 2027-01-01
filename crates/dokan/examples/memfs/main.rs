@@ -3,7 +3,7 @@
 //! It supports alternate streams, security descriptors and mapped files. The
 //! content is lost at the unmount.
 //!
-//! Run it with `cargo run --example memfs -- --mount-point M:`.
+//! Run it with `cargo run --example memfs -- M:`.
 
 mod create;
 mod entry;
@@ -13,43 +13,50 @@ mod path;
 mod rename;
 mod security;
 
-use std::error::Error;
+use std::{env, error::Error, process};
 
-use clap::Parser;
 use dokan::{MountFlags, MountOptions};
 
 use crate::handler::MemFs;
 
-/// Mount a file system in memory.
-#[derive(Debug, Parser)]
-struct Arguments {
-    /// Drive letter, or an empty directory on an NTFS volume.
-    #[arg(short, long)]
-    mount_point: String,
-    /// Handle one request at a time.
-    #[arg(short = 't', long)]
-    single_thread: bool,
-    /// Print the debug messages of Dokany.
-    #[arg(short, long)]
-    dokan_debug: bool,
-    /// Mount as a removable drive.
-    #[arg(short, long)]
-    removable: bool,
+const USAGE: &str = "\
+Mount a file system in memory.
+
+Usage: memfs [OPTIONS] <MOUNT_POINT>
+
+The mount point is a drive letter, or an empty directory on an NTFS volume.
+
+Options:
+  --single-thread  Handle one request at a time
+  --debug          Print the debug messages of Dokany
+  --removable      Mount as a removable drive
+  --help           Print this text";
+
+fn exit_with_usage() -> ! {
+    eprintln!("{USAGE}");
+    process::exit(2);
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let arguments = Arguments::parse();
     let mut flags = MountFlags::ALT_STREAM;
-    flags.set(
-        MountFlags::DEBUG | MountFlags::STDERR,
-        arguments.dokan_debug,
-    );
-    flags.set(MountFlags::REMOVABLE, arguments.removable);
+    let mut options = MountOptions::new();
+    let mut mount_point = None;
+    for argument in env::args().skip(1) {
+        match argument.as_str() {
+            "--single-thread" => options = options.single_thread(true),
+            "--debug" => flags |= MountFlags::DEBUG | MountFlags::STDERR,
+            "--removable" => flags |= MountFlags::REMOVABLE,
+            "--help" => {
+                println!("{USAGE}");
+                return Ok(());
+            }
+            text if text.starts_with('-') || mount_point.is_some() => exit_with_usage(),
+            _ => mount_point = Some(argument),
+        }
+    }
+    let mount_point = mount_point.unwrap_or_else(|| exit_with_usage());
 
-    let volume = MountOptions::new()
-        .flags(flags)
-        .single_thread(arguments.single_thread)
-        .mount(MemFs::new()?, &arguments.mount_point)?;
+    let volume = options.flags(flags).mount(MemFs::new()?, &mount_point)?;
     println!("Mounted. Press Ctrl+C to unmount.");
 
     let handle = volume.handle();

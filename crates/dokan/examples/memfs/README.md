@@ -4,13 +4,13 @@ A file system in memory. It shows how to use the `dokan` crate for a volume with
 streams, security descriptors and mapped files:
 
 ```text
-cargo run --example memfs -- --mount-point M:
+cargo run --example memfs -- M:
 ```
 
 | File | Content |
 |---|---|
 | `main.rs` | The options, the mount and the unmount. |
-| `handler.rs` | The callbacks. `cleanup` removes a file, not `set_delete_pending`. |
+| `handler.rs` | The callbacks. `cleanup` removes a file, and `check_delete` only permits it. |
 | `create.rs` | The open and create requests with each disposition. |
 | `rename.rs` | The moves of files, directories and streams. |
 | `entry.rs` | The tree and the state of an open file. |

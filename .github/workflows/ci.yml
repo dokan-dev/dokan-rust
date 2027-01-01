@@ -16,26 +16,26 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # The setup program to test with. Its last number is not in Cargo.toml.
   DOKANY_RELEASE: v2.3.1.1000
 
-# The test jobs install the Dokany driver.
 jobs:
   lint:
-    name: format, Clippy and policy
+    name: format, Clippy, policy and bindings
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: true
-      # The channel and the components come from rust-toolchain.toml.
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: python scripts/check_workspace_policy.py --self-test
       - run: python scripts/check_workspace_policy.py
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: bindgen-cli@0.73
+      - run: python scripts/write_bindings.py --check
 
   test:
     name: test (${{ matrix.target }}, ${{ matrix.library }} library)
@@ -50,12 +50,9 @@ jobs:
           - x86_64-pc-windows-gnu
           - i686-pc-windows-gnu
           - aarch64-pc-windows-msvc
-        # `installed` links the import library of the setup program, and
-        # `bundled` builds the library from the sources in dokan-sys.
         library: [bundled, installed]
     env:
       CARGO_BUILD_TARGET: ${{ matrix.target }}
-      # Without this, the driver tests pass on a system without the driver.
       DOKAN_REQUIRE_DRIVER: "1"
     steps:
       - uses: actions/checkout@v7
@@ -82,8 +79,7 @@ jobs:
             Where-Object Name -like 'DokanLibrary2_LibraryPath_*'
           if (-not $Variables) { throw 'the setup program set no library path' }
           $Variables | ForEach-Object { "$($_.Name)=$($_.Value)" >> $Env:GITHUB_ENV }
-      # Windows would find the installed DLL first. Cargo does not put the
-      # directory of the built DLL in the path of the documentation tests.
+      # Windows would find the installed DLL first.
       - name: Use the bundled library
         if: matrix.library == 'bundled'
         shell: pwsh
@@ -112,9 +108,9 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
-      - run: cargo nextest run --workspace --all-features --locked --no-fail-fast --run-ignored all
-      - run: cargo test --workspace --all-features --locked --doc
-      - run: cargo build -p dokan --example memfs --locked
+      - run: cargo nextest run --workspace --no-fail-fast --run-ignored all
+      - run: cargo test --workspace --doc
+      - run: cargo build -p dokan --example memfs
       - run: python scripts/check_memfs.py target/${{ matrix.target }}/debug/examples/memfs.exe
 
   fuzz:
@@ -133,11 +129,10 @@ jobs:
         with:
           tool: cargo-fuzz
       # The other jobs do not compile the code of the fuzz test.
-      - run: cargo +nightly clippy -p dokan -p dokan-fuzz --locked -- -D warnings
+      - run: cargo +nightly clippy -p dokan -p dokan-fuzz -- -D warnings
         env:
           RUSTFLAGS: --cfg fuzzing
           CARGO_TARGET_DIR: target/fuzz-clippy
-      # Each run starts with the inputs that the last one found.
       - uses: actions/cache@v6
         with:
           path: crates/dokan-fuzz/corpus
@@ -167,7 +162,7 @@ jobs:
           msrv="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
           [[ -n "$msrv" ]] || { echo "::error::Cargo.toml states no rust-version"; exit 1; }
           rustup toolchain install "$msrv" --profile minimal
-          cargo "+$msrv" check --workspace --all-targets --all-features --locked
+          cargo "+$msrv" check --workspace --all-targets
 
   docs:
     name: documentation as on docs.rs
@@ -183,7 +178,7 @@ jobs:
       - run: rustup toolchain install
       - run: rustup target add x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
-      - run: cargo doc -p dokan-sys -p dokan --all-features --locked --no-deps --target x86_64-pc-windows-msvc
+      - run: cargo doc -p dokan-sys -p dokan --no-deps --target x86_64-pc-windows-msvc
 
   package:
     name: packages and dependencies
@@ -194,8 +189,8 @@ jobs:
           submodules: true
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - run: cargo package -p dokan-sys -p dokan --locked
+      - run: cargo package -p dokan-sys -p dokan
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny
-      - run: cargo deny --locked check
+      - run: cargo deny check

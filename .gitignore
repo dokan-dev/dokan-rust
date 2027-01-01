@@ -1,12 +1,5 @@
 /target
-**/target/
-**/*.rs.bk
+/Cargo.lock
+/.cargo/config.toml
 .idea/
 __pycache__/
-
-# The Cargo configuration of one checkout.
-/.cargo/config.toml
-
-# The inputs that the fuzz tests find.
-/crates/dokan-fuzz/artifacts/
-/crates/dokan-fuzz/corpus/

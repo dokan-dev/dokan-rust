@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- bindgen also makes the constants from the C headers. Their names, types and values are the same.
+
 ## [0.5.0] - 2026-12-31
 
 This is a breaking release, and the first one after 0.3.1. The changes of

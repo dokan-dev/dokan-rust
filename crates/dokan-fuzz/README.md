@@ -1,27 +1,16 @@
 # dokan-fuzz
 
-Fuzz tests for the functions of `dokan` that take arbitrary values:
-
-- the conversion of the flags of a create request, `CreateDisposition` and `NtStatus`
-- the comparison of a UTF-16 name with a pattern in the native library
-
-`src/lib.rs` holds the checks. Two engines call them.
-
-Bolero runs them as normal tests on stable Rust. Each test takes one second. Set
-`BOLERO_RANDOM_TEST_TIME_MS` for a longer run. A failure prints `BOLERO_RANDOM_SEED`. Set that
-variable to repeat the case.
+A fuzz test that takes the part of Dokany. It calls each C function that `dokan` gives to Dokany, with
+generated input and a handler that answers badly, under the AddressSanitizer. The code is in
+[`fuzzing.rs`](../dokan/src/fuzzing.rs), because it needs the private items of `dokan`.
 
 ```text
-cargo test -p dokan-fuzz --test properties
+mise run fuzz -- --seconds 60
 ```
 
-`cargo fuzz` runs them with libFuzzer. It needs nightly Rust and the sanitizer runtime of LLVM. The
-release profile uses LTO, which does not work with the sanitizer:
+The test needs Windows for x64, nightly Rust, `cargo-fuzz`, and the component "C++ AddressSanitizer" of
+Visual Studio. To run a failure again:
 
-```powershell
-$env:CARGO_PROFILE_RELEASE_LTO = "false"
-cargo +nightly fuzz run --fuzz-dir crates/dokan-fuzz api-inputs
-cargo +nightly fuzz run --fuzz-dir crates/dokan-fuzz name-expression
+```text
+python scripts/fuzz.py callbacks --input PATH
 ```
-
-Git ignores the crashes and the corpus. Add a normal test for each defect that a run finds.

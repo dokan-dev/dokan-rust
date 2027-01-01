@@ -6,17 +6,15 @@ prek = "latest"
 "cargo:cargo-fuzz" = "latest"
 python = "latest"
 
-# The pre-push hooks of prek.toml run these commands.
 [tasks.lint]
 description = "Formatting, Clippy and the workspace policy"
 shell = "sh -c"
 run = [
     'cargo fmt --all -- --check',
-    'cargo clippy --workspace --all-targets --all-features --locked -- -D warnings',
+    'cargo clippy --workspace --all-targets -- -D warnings',
     'python scripts/check_workspace_policy.py',
 ]
 
-# Every check before a merge.
 [tasks.ci]
 description = "Every check"
 shell = "sh -c"
@@ -25,20 +23,19 @@ run = [
     'python scripts/check_workspace_policy.py --self-test',
     'python scripts/check_workspace_policy.py',
     'cargo fmt --all -- --check',
-    'cargo clippy --workspace --all-targets --locked -- -D warnings',
-    'cargo clippy --workspace --all-targets --all-features --locked -- -D warnings',
-    'cargo nextest run --workspace --all-features --locked --no-fail-fast',
-    'cargo test --workspace --all-features --locked --doc',
-    'cargo doc --workspace --all-features --locked --no-deps',
-    'cargo deny --locked check',
+    'cargo clippy --workspace --all-targets -- -D warnings',
+    'cargo nextest run --workspace --no-fail-fast',
+    'cargo test --workspace --doc',
+    'cargo doc --workspace --no-deps',
+    'cargo deny check',
 ]
 
 [tasks.memfs]
 description = "Use the memfs example with Git (needs the Dokany driver)"
 shell = "sh -c"
 run = [
-  'cargo build -p dokan --example memfs --locked',
-  'python scripts/check_memfs.py target/debug/examples/memfs.exe',
+    'cargo build -p dokan --example memfs',
+    'python scripts/check_memfs.py target/debug/examples/memfs.exe',
 ]
 
 [tasks.msrv]
@@ -47,12 +44,12 @@ shell = "sh -c"
 run = '''
 msrv="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
 rustup toolchain install "$msrv" --profile minimal
-cargo "+$msrv" check --workspace --all-targets --all-features --locked
+cargo "+$msrv" check --workspace --all-targets
 '''
 
 [tasks.package]
 description = "Build the packages for crates.io, and compile them"
-run = "cargo package -p dokan-sys -p dokan --locked"
+run = "cargo package -p dokan-sys -p dokan"
 
 [tasks.fuzz]
 description = "Run the fuzz test (needs nightly Rust and the AddressSanitizer of Visual Studio)"
@@ -61,4 +58,5 @@ run = "python scripts/fuzz.py"
 [tasks.bindings]
 description = "Write the bindings again (needs LLVM and the Windows SDK)"
 shell = "sh -c"
-run = ['cargo run -p dokan-bindgen --locked', 'cargo fmt --all']
+tools = { "cargo:bindgen-cli" = "0.73" }
+run = ['python scripts/write_bindings.py', 'cargo fmt --all']

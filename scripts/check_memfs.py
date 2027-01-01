@@ -70,7 +70,7 @@ def main() -> int:
     expect(not volume.exists(), f"{volume} is in use")
 
     server = subprocess.Popen(
-        [options.program.resolve(), "--mount-point", options.mount_point],
+        [options.program.resolve(), options.mount_point],
         cwd=ROOT,
         creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
     )
