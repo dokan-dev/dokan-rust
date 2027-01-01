@@ -13,10 +13,8 @@ repository = "https://github.com/dokan-dev/dokan-rust"
 license = "MIT"
 
 [workspace.dependencies]
-bindgen = "0.73"
 bitflags = "2.9"
 cc = "1.2"
-clap = { version = "4.5", features = ["derive"] }
 ctrlc = "3.4"
 dokan = { version = "0.5.0", path = "crates/dokan" }
 dokan-sys = { version = "0.5.0", path = "crates/dokan-sys" }

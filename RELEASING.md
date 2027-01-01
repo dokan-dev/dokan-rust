@@ -10,9 +10,8 @@ also needs a new version number.
 2. Run `mise run bindings`. It needs LLVM with libclang and the Windows SDK.
 3. Compare `dokan.h`, `fileinfo.h` and `public.h` with the last version. Look for new flags, error
    codes and callbacks.
-4. Update `DOKAN_VERSION` in `crates/dokan-sys/src/lib.rs`, the metadata in `Cargo.toml`, and the
-   version in `appveyor.yml`, `.github/workflows/ci.yml` and `README.md`. The build script and a test
-   compare the first two.
+4. Update the metadata in `Cargo.toml`, which the build script compares with the headers, and the
+   version in `appveyor.yml`, `.github/workflows/ci.yml` and `README.md`.
 5. Search for `WORKAROUND(` in the sources. Each result names a defect of Dokany. Remove the workaround
    if the new version has the fix.
 
@@ -32,8 +31,8 @@ Use Windows with the Dokany driver of the new version.
 ## Publish
 
 ```text
-cargo publish -p dokan-sys --locked
-cargo publish -p dokan --locked
+cargo publish -p dokan-sys
+cargo publish -p dokan
 ```
 
 `dokan` needs `dokan-sys`, so the order matters. Tag the published commit with

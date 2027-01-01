@@ -8,8 +8,9 @@ These rules apply to each person and each agent that changes this repository.
   and `lib.rs` names each public item one time.
 - `crates/dokan-sys`: the raw declarations and the build of the native library. It has no
   dependency at run time.
-- `crates/dokan-bindgen`: writes `crates/dokan-sys/src/bindings.rs`. Do not edit that file by hand.
-  Run `mise run bindings`.
+- `scripts/write_bindings.py`: makes `bindings.rs` and `constants.rs` of `dokan-sys` from the C headers
+  with bindgen. Run it with `mise run bindings`. Do not write a declaration by hand. CI compares the
+  files with the headers.
 - `crates/dokan-fuzz`: the fuzz test. It calls the C functions of `callbacks` with generated input. The
   code is in `crates/dokan/src/fuzzing.rs`, which only `cargo fuzz` compiles.
 - `crates/dokan-sys/src/dokany`: the Dokany sources, a Git submodule. Do not change them here.
@@ -36,7 +37,6 @@ fails, it prints the file with the input. Run that input again with
 - docs.rs builds on Linux without a C toolchain for Windows. The build script does nothing there.
 - The lints of the workspace are warnings. Only the checks pass `-D warnings`, so that a new lint
   does not break the build of a dependent.
-- A feature only adds items.
 
 ## Unsafe code
 
@@ -58,7 +58,7 @@ fails, it prints the file with the input. Run that input again with
 - Put module `foo` in `foo.rs` and its parts in `foo/`. Do not use `mod.rs`, and do not put a part
   in a sibling `foo_bar.rs`. Name a module for its topic, not `types`, `data` or `utils`.
 - Name a program, test or example in kebab case.
-- Declare each dependency one time, in `[workspace.dependencies]`. Name each item of a re-export.
+- Avoid a new dependency. Declare each one in `[workspace.dependencies]`. Name each item of a re-export.
 - Use `#[expect]` with a reason, not `#[allow]`.
 - Write short sentences in simple English. A comment gives a reason, not the history of a change.
 - Add a test for each defect. The test must fail before the fix.

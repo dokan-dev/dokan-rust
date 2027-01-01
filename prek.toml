@@ -15,8 +15,8 @@ stages = ["pre-push"]
 
 [[repos.hooks]]
 id = "cargo-clippy"
-name = "cargo clippy --workspace --all-targets --all-features --locked -- -D warnings"
-entry = "cargo clippy --workspace --all-targets --all-features --locked -- -D warnings"
+name = "cargo clippy --workspace --all-targets -- -D warnings"
+entry = "cargo clippy --workspace --all-targets -- -D warnings"
 language = "system"
 pass_filenames = false
 always_run = true

@@ -1,7 +1,6 @@
 #pragma once
 
-// Keep this wrapper deliberately small. bindgen follows the Dokany headers and
-// emits only the allowlisted public API selected by the generator.
+// The input of scripts/write_bindings.py.
 #include <stdarg.h>
 #include <stdio.h>
 #include <wchar.h>

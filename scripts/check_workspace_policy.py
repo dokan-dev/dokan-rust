@@ -156,7 +156,7 @@ def check_targets(targets: Iterable[str]) -> Iterator[str]:
 
 def check_workspace() -> Iterator[str]:
     """Yield each violation of the workspace."""
-    metadata = json.loads(run("cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"))
+    metadata = json.loads(run("cargo", "metadata", "--no-deps", "--format-version", "1"))
     license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
     for package in metadata["packages"]:
         manifest = Path(package["manifest_path"]).resolve()

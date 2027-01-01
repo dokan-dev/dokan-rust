@@ -18,7 +18,7 @@ The [documentation of `dokan`](https://docs.rs/dokan) starts with a complete fil
 alternate streams and security descriptors.
 
 ```text
-cargo run --example memfs -- --mount-point M:
+cargo run --example memfs -- M:
 ```
 
 To update from version 0.3 or 0.4, read [MIGRATION.md](MIGRATION.md).
@@ -30,24 +30,12 @@ To update from version 0.3 or 0.4, read [MIGRATION.md](MIGRATION.md).
 - Rust 1.85 or newer.
 - A C toolchain for the target.
 
-| Target | State |
-|---|---|
-| `x86_64-pc-windows-msvc`, `i686-pc-windows-msvc` | tested |
-| `x86_64-pc-windows-gnu`, `i686-pc-windows-gnu` | tested |
-| `aarch64-pc-windows-msvc` | tested |
+CI tests MSVC for x64, x86 and ARM64, and GNU for x64 and x86.
 
 ## The native library
 
-A program loads `dokan2.dll` when it starts. `dokan-sys` finds the import library in one of two
-ways:
-
-- If the environment variable `DokanLibrary2_LibraryPath_<x64|x86|ARM64>` for the target names a
-  directory, `dokan-sys` links the library there. `DokanSetup.exe` sets it with the development
-  files. The MSI packages set it only with the property `INSTALLDEVFILES=1`.
-- Otherwise it builds the library from the Dokany sources that the crate contains. Set
-  `DOKAN_DLL_OUTPUT_PATH` to a directory to get a copy of the DLL.
-
-The versions of `dokan-sys`, the import library and the loaded DLL must match. Dokany describes
+A program loads `dokan2.dll` when it starts. [`dokan-sys`](crates/dokan-sys#readme) links the library of
+an installed Dokany, or builds it from the sources that the crate contains. Dokany describes
 [how to ship a program](https://github.com/dokan-dev/dokany/wiki/How-to-package-your-application-with-Dokan).
 
 ## Development

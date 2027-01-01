@@ -20,7 +20,6 @@ dokan-sys.workspace = true
 widestring.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
-clap.workspace = true
 ctrlc.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
